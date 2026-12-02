@@ -19,7 +19,7 @@ def pct(values, q):
 
 def main(run: str) -> None:
     events = [json.loads(l) for l in open(os.path.join(run, "events.jsonl"))]
-    churn = [e for e in events if e["event"] in ("leave", "kill", "join")]
+    churn = [e for e in events if e["event"] in ("leave", "kill", "freeze", "join")]
     t0 = next(e["t"] for e in events if e["event"] == "churn-start")
     sent = json.load(open(os.path.join(run, "producer.json")))["sent"]
 
@@ -42,7 +42,7 @@ def main(run: str) -> None:
     base_gaps, churn_gaps = [], []
     for times in by_partition.values():
         for a, b in zip(times, times[1:]):
-            (churn_gaps if a >= t0 else base_gaps).append((b - a) / 1000)
+            (churn_gaps if b >= t0 else base_gaps).append((b - a) / 1000)
 
     lat = lambda rs: [(r["recv"] - r["sent"]) / 1000 for r in rs]
     base, during = [r for r in rows if r["recv"] < t0], [r for r in rows if r["recv"] >= t0]

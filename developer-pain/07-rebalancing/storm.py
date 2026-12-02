@@ -19,10 +19,14 @@ from datetime import timedelta
 
 from apache_iggy import (
     AutoCommit,
-    AutoCommitAfter,
+    CommitAfter,
+    CommitEvery,
+    CommitPolicy,
     IggyClient,
+    PollOptions,
     PollingStrategy,
     SendMessage,
+    TopicOptions,
 )
 
 STREAM, TOPIC, GROUP = "storm", "events", "storm-group"
@@ -30,6 +34,13 @@ STREAM, TOPIC, GROUP = "storm", "events", "storm-group"
 
 def now_us() -> int:
     return time.time_ns() // 1_000
+
+
+async def setup(url: str, partitions: int) -> None:
+    client = IggyClient.from_connection_string(url)
+    await client.connect()
+    await client.create_stream(STREAM)
+    await client.create_topic(STREAM, TOPIC, TopicOptions(partitions_count=partitions))
 
 
 async def produce(url: str, partitions: int, rate: int, seconds: int, out: str) -> None:
@@ -59,9 +70,13 @@ async def consume(url: str, name: str, log_dir: str, work_ms: float) -> None:
         TOPIC,
         polling_strategy=PollingStrategy.Next(),
         # Commit after each message is handled: at-least-once, the usual choice.
-        auto_commit=AutoCommit.After(AutoCommitAfter.ConsumingEachMessage()),
-        batch_length=100,
-        poll_interval=timedelta(milliseconds=1),
+        poll_options=PollOptions(
+            count=100,
+            max_wait=timedelta(seconds=1),
+            commit=CommitPolicy.Auto(
+                AutoCommit(every=CommitEvery.Message(), after=CommitAfter.Processing)
+            ),
+        ),
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -79,7 +94,7 @@ async def consume(url: str, name: str, log_dir: str, work_ms: float) -> None:
 
     await consumer.consume_messages(on_message, stop)
     # Graceful exit: leave the group so the server reassigns now, not after the session timeout.
-    await client.leave_consumer_group(STREAM, TOPIC, GROUP)
+    await consumer.shutdown()
     log.close()
 
 
@@ -121,6 +136,7 @@ def main() -> None:
         pool[name] = proc
         note("join", name)
 
+    asyncio.run(setup(args.url, args.partitions))
     for _ in range(args.consumers):
         start_one()
     time.sleep(2)  # let the group settle before the producer starts

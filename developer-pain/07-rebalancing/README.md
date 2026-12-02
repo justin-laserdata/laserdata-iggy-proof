@@ -22,20 +22,20 @@ Every delivery is logged, so you can measure exactly what the change cost.
 ## Run it
 
 ```bash
-docker compose up -d                 # Apache Iggy 0.9.0 with the io_uring settings it needs
+docker compose up -d                 # Apache Iggy 0.10.0 with the io_uring settings it needs
 pip install -r requirements.txt
 python storm.py --mode mixed --consumers 4 --partitions 12 --rate 5000 --seconds 300
 python analyze.py run/
 ```
 
-Modes: `leave` (SIGTERM, the consumer calls `leave_consumer_group`), `kill` (SIGKILL, so no
+Modes: `leave` (SIGTERM, the consumer calls `shutdown()`, which stores its position and leaves the group), `kill` (SIGKILL, so no
 leave call, but the OS closes the socket), `freeze` (SIGSTOP, like a hung host: the socket stays
 open and nothing pings), `join` (scale out), `mixed` (a seeded random mix of all four).
 Add `--work-ms 5` to simulate handling time, which makes in-flight work visible.
 
 ## What to expect, and why
 
-Apache Iggy assigns partitions on the server. In 0.9:
+Apache Iggy assigns partitions on the server. In 0.10.0:
 
 - **A member joins.** Partitions with no owner go to the new member at once. A busy member's
   surplus partitions are marked for handoff and move only once that member has committed what it
@@ -43,11 +43,13 @@ Apache Iggy assigns partitions on the server. In 0.9:
   no duplicates.
 - **A member leaves cleanly.** The server reassigns the group's partitions straight away.
   Messages the leaving member polled but did not commit are delivered again to the new owner.
-- **A member is killed.** Its socket closes, the server drops it from the group and reassigns,
-  as for a clean leave.
-- **A member hangs.** The socket stays open, so the server waits for the session to expire. The
-  SDKs ping every 5 s, and a session ends after 1.2 x `heartbeat.interval` (36 s by default) with
-  no traffic. Expect the longest pause here on that member's partitions; lower
+- **A member is killed.** The operating system closes its socket, but the server keeps the
+  member's partitions until its session times out, 1.2 x `heartbeat.interval` (36 s by default)
+  after the connection closed. Calling `shutdown()` on the consumer before the process exits
+  leaves the group and hands its partitions over at once.
+- **A member hangs.** The socket stays open, so the server can't tell a slow member from a dead
+  one, and the session ends only after about 2.4 x `heartbeat.interval` with no traffic, about
+  72 s by default. Expect the longest pause here on that member's partitions; lower
   `heartbeat.interval` to shorten it.
 
 ## Results
