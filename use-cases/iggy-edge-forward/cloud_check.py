@@ -7,7 +7,7 @@ import asyncio
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions
 
 from common import CLOUD_URL, READINGS, STREAM, Window, load
 
@@ -15,8 +15,8 @@ from common import CLOUD_URL, READINGS, STREAM, Window, load
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    c = await client.consumer_group("cloud-check", STREAM, READINGS, polling_strategy=PollingStrategy.Next(), batch_length=5000,
-                                    auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    c = await client.consumer_group("cloud-check", STREAM, READINGS, polling_strategy=PollingStrategy.Next(),
+                                    poll_options=PollOptions(count=5000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     last, lat, stats = {}, Window(), {"gaps": 0, "repeats": 0}
 
     async def on_reading(m):
@@ -37,7 +37,8 @@ async def main(a):
             print(f"cloud  {x['n']:>6} readings/s  edge-to-cloud p50 {x['p50']:8.1f}ms  p99 {x['p99']:8.1f}ms  "
                   f"devices {len(last)}  gaps {stats['gaps']}  repeats skipped {stats['repeats']}", flush=True)
 
-    await asyncio.gather(c.consume_messages(on_reading, asyncio.Event()), report())
+    stop = asyncio.Event()
+    await asyncio.gather(c.consume_messages(on_reading, stop), report())
 
 
 if __name__ == "__main__":

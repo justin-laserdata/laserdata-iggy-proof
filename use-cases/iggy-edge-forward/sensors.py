@@ -18,7 +18,7 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     p = await client.producer(STREAM, READINGS, topic_partitions_count=a.partitions, topic_durability=Durability.PERSISTED,
-                              mode=DirectProducerConfig(batch_length=500, linger_time=timedelta(milliseconds=2)))
+                              mode=DirectProducerConfig(batch_length=500, linger_time=timedelta(0)))
     devices = [f"{a.site}-dev{i:03d}" for i in range(a.devices)]
     seq, due = {d: 0 for d in devices}, time.monotonic()
     async with p:
@@ -29,8 +29,7 @@ async def main(a):
                 seq[d] += 1
                 by_dev.setdefault(d, []).append(SendMessage(msg(site=a.site, dev=d, seq=seq[d], temp=round(random.gauss(4, 0.6), 2),
                                                                 vib=round(abs(random.gauss(0.2, 0.05)), 3))))
-            for d, ms in by_dev.items():
-                await p.send_with_partitioning(ms, Partitioning.messages_key(d))
+            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.messages_key(d)) for d, ms in by_dev.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 

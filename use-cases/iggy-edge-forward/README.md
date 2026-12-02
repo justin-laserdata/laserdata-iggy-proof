@@ -2,7 +2,7 @@
 
 Vehicles, stores, warehouses and factories produce data where the network is unreliable. This is how to keep every reading safe at the edge and deliver it to the cloud in order when the link returns, with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** accept every reading at the edge whether or not the cloud is reachable, keep it safe on local disk, and forward it in order, with nothing lost, as soon as the link is back.
@@ -54,16 +54,16 @@ Iggy addresses the first by design: it is one Rust binary with no garbage collec
 
 ## Build it: sensors, a gateway log, a forwarder and a cloud check
 
-The repo needs Docker and Python 3.10 or later. It starts two Iggy servers, one playing the edge gateway with a 512 MB memory limit and one playing the cloud, then runs 200 sensors, the forwarder and the cloud checker.
+The repo needs Docker and Python 3.11 or later. It starts two Iggy servers, one playing the edge gateway with a 512 MB memory limit and one playing the cloud, then runs 200 sensors, the forwarder and the cloud checker.
 
   
 ```
 git clone https://github.com/laserdata/iggy-edge-forward
 cd iggy-edge-forward
 docker compose up -d                 # Iggy edge :8091 (512 MB), Iggy cloud :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python sensors.py --rate 2000 &
-python forwarder.py &
+python forwarder.py & sleep 8
 python cloud_check.py
 ```
 
@@ -73,7 +73,8 @@ The forwarder commits a reading on the gateway only after the cloud has acknowle
   
 ```
 local = await edge.consumer_group("forwarder", "fleet", "readings",
-    auto_commit=AutoCommit.After(AutoCommitAfter.ConsumingEachMessage()))
+    poll_options=PollOptions(max_wait=timedelta(seconds=1),
+        commit=CommitPolicy.Auto(AutoCommit(every=CommitEvery.Message(), after=CommitAfter.Processing))))
 
 async def on_reading(m):
     while True:
@@ -156,9 +157,9 @@ Each configuration runs three times and the median run is reported. Every config
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A fleet needs to know what happens on ten thousand gateways after a regional outage. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run the cloud side yourself.
+A demo on a laptop answers whether the idea works. A fleet needs to know what happens on ten thousand gateways after a regional outage. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run the cloud side yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -181,9 +182,9 @@ A demo on a laptop answers whether the idea works. A fleet needs to know what ha
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy 0.10.0 does not deduplicate by message ID. The server only keeps a producer's retried request from being written twice.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
