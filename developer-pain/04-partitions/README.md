@@ -12,7 +12,7 @@ Answers two questions with measurements from your own node:
 
 Built by the LaserData team, which builds and runs Apache Iggy.
 
-## The limits, from the 0.9 source
+## The limits, from the 0.10.0 source
 
 | Limit | Value | Where |
 |---|---|---|
@@ -27,14 +27,16 @@ The 1,000 figure is per call, not per topic: a topic grows past it by calling
 ## Run it
 
 ```bash
-pip install apache-iggy
+pip install apache-iggy==0.10.0   # needs Python 3.11 or later
 docker compose up -d            # or point --url at your own node
 python limits.py
 python scale.py --steps 100,1000,5000,10000,25000,50000
 ```
 
 `scale.py` writes `partitions.csv` with, for each step: time to create the
-partitions, server RSS and CPU idle and under a light round-robin load, and p99
+partitions, time until every new partition accepts writes (0.10.0 sets new
+partitions up in the background, which takes minutes for thousands on a small
+node), server RSS and CPU idle and under a light round-robin load, and p99
 produce latency for a 64-byte message. Test topics use 16 MiB segments so disk
 isn't the first limit; pass `--segment-mib 1024` to test the default.
 

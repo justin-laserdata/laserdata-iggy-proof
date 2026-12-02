@@ -6,7 +6,7 @@ Prints PASS/FAIL per check; it does not need any load.
 """
 import argparse, asyncio, uuid
 
-from apache_iggy import IggyClient
+from apache_iggy import IggyClient, TopicOptions
 
 
 async def main():
@@ -20,12 +20,12 @@ async def main():
     await c.create_stream(stream)
 
     try:
-        await c.create_topic(stream, "too-many", partitions_count=1001)
+        await c.create_topic(stream, "too-many", TopicOptions(partitions_count=1001))
         print("FAIL  create_topic with 1,001 partitions was accepted")
     except (RuntimeError, ValueError) as e:
         print(f"PASS  create_topic with 1,001 partitions refused: {e}")
 
-    await c.create_topic(stream, "grown", partitions_count=1000)
+    await c.create_topic(stream, "grown", TopicOptions(partitions_count=1000))
     total = 1000
     while total < args.grow_to:
         step = min(1000, args.grow_to - total)
