@@ -31,7 +31,9 @@ Nodes = the largest of: the replica count, the nodes needed to hold the retained
 - **List prices.** AWS us-east-1, Linux, on-demand, checked 19 October 2026. Replace them with your
   own discounted prices under "Prices and assumptions".
 - **Placement.** The model treats the cluster as nodes that together hold `replicas` copies of every
-  message. Check the Apache Iggy clustering docs for your version before sizing beyond one replica set.
+  message. In Apache Iggy 0.10.0 that needs topics created with `replication_factor` set to the
+  replica count, or `[cluster] default_replication_factor` set on every node: the default, `"all"`,
+  stores every partition on every node. Set each node's `rack` to its availability zone.
 
 ## Files
 
