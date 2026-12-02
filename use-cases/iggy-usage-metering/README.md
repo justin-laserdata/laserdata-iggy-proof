@@ -2,7 +2,7 @@
 
 Usage-based businesses count every request, token and minute, then turn the counts into invoices and quota limits. This is how to build that metering path with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, how to get exact totals without exactly-once delivery, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** count every usage event once, close per-customer totals on schedule for invoices, and stop a customer at their quota before they run far past it.
@@ -54,16 +54,16 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: usage emitters, a meter and a reconciler
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, sends 10,000 usage events a second from 500 customers with one percent retries, and runs the meter.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, sends usage events from 500 customers with one percent retries, and runs the meter.
 
   
 ```
 git clone https://github.com/laserdata/iggy-usage-metering
 cd iggy-usage-metering
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
-python meter.py &
-python usage_emitter.py --rate 10000 --dup-rate 0.01 --persisted
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
+python usage_emitter.py --rate 10000 --dup-rate 0.01 --persisted &
+python meter.py
 ```
 
   
@@ -131,7 +131,7 @@ python meter.py
 python reconcile.py --minutes 10
 ```
 
-**Pass:** events re-read after the restart are skipped as duplicates, and reconciliation still finds 0 mismatches.
+**Pass:** the meter resumes from its last committed offset. The minute that was open when it stopped is short by the events the old meter had already counted, because offsets are committed every second while open minutes are kept only in memory, so `python reconcile.py` reports that minute as a mismatch.
 
 ## Benchmark it against Kafka, with writes on disk
 
@@ -162,9 +162,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A billing system needs to know what happens at month-end and during an outage. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A billing system needs to know what happens at month-end and during an outage. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -179,17 +179,17 @@ A demo on a laptop answers whether the idea works. A billing system needs to kno
 
 **Billing needs exactly-once. Is at-least-once good enough?** Yes, with ids. Exactly-once delivery would stop duplicates in transport, but retries also happen before the log, at the client and the gateway. Deduplicating by a request id in the meter handles both, and the reconciler proves it. That is how the totals in the repo stay exact.
 
-**How long must the meter remember ids?** Longer than any retry can take, typically minutes. The repo keeps the last two million ids in memory. For longer windows, keep ids in a key-value store, or use Iggy's server-side deduplication by message id, which drops repeats within a configured window.
+**How long must the meter remember ids?** Longer than any retry can take, typically minutes. The repo keeps the last two million ids in memory. For longer windows, keep ids in a key-value store.
 
 **Can audit logs use the same design?** Yes. Audit events keyed by customer, written persisted, in order and replayable, are the same pattern without the totals. Keep them for the audit retention period with message expiry and archive them to S3.
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not with 0.10.0. A poll can wait on the server until messages arrive, up to the max_wait the consumer sets, so a consumer does not poll an empty partition in a loop. The meter in the repo waits up to one second.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Yes, through Iggy's Kafka gateway, released with 0.10.0 as apache/iggy-kafka-gateway 0.2.0. With its bridge enabled (IGGY_KAFKA_BRIDGE_ENABLED=true) it serves Produce and Fetch from Iggy. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 

@@ -19,7 +19,7 @@ async def main(a):
     await client.connect()
     p = await client.producer(STREAM, USAGE, topic_partitions_count=a.partitions,
                               topic_durability=Durability.PERSISTED if a.persisted else Durability.REPLICATED,
-                              mode=DirectProducerConfig(batch_length=500, linger_time=timedelta(milliseconds=1)))
+                              mode=DirectProducerConfig(batch_length=500, linger_time=timedelta(0)))
     t0, due, recent = time.monotonic(), time.monotonic(), []
     async with p:
         while True:
@@ -35,8 +35,7 @@ async def main(a):
                     d = random.choice(recent[-1000:])
                     by_tenant.setdefault(d["tenant"], []).append(SendMessage(msg(**d)))
             del recent[:-5000]
-            for tenant, ms in by_tenant.items():
-                await p.send_with_partitioning(ms, Partitioning.messages_key(tenant))
+            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.messages_key(tenant)) for tenant, ms in by_tenant.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 

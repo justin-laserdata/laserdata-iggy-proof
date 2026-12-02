@@ -12,7 +12,7 @@ import time
 from collections import OrderedDict, defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, QUOTA, ROLLUPS, STREAM, USAGE, Window, load, msg
 
@@ -20,8 +20,7 @@ from common import DEFAULT_URL, QUOTA, ROLLUPS, STREAM, USAGE, Window, load, msg
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    usage = await client.consumer_group("meter", STREAM, USAGE, polling_strategy=PollingStrategy.Next(), batch_length=5000,
-                                        auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    usage = await client.consumer_group("meter", STREAM, USAGE, polling_strategy=PollingStrategy.Next(), poll_options=PollOptions(count=5000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     rollups = await client.producer(STREAM, ROLLUPS, topic_partitions_count=8)
     quota = await client.producer(STREAM, QUOTA)
     seen = OrderedDict()                       # recent event ids, for deduplication
@@ -70,8 +69,9 @@ async def main(a):
             print(f"{r['n']:>7,} events/s  event-to-meter p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  "
                   f"duplicates skipped {dups:,}  late {late}  tenants cut off {len(cut)}  overage units {sum(overage.values()):,}", flush=True)
 
-    async with rollups, quota:
-        await asyncio.gather(usage.consume_messages(on_usage, asyncio.Event()), closer(), report())
+    async with rollups, quota, usage:
+        stop = asyncio.Event()
+        await asyncio.gather(usage.consume_messages(on_usage, stop), closer(), report())
 
 
 if __name__ == "__main__":

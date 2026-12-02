@@ -9,14 +9,14 @@ import time
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
 from common import DEFAULT_URL, ROLLUPS, STREAM, USAGE, load
 
 
 async def read_all(client, topic, since_us, handler):
     c = await client.consumer_group(f"reconcile-{topic}-{os.getpid()}", STREAM, topic, polling_strategy=PollingStrategy.Timestamp(since_us),
-                                    batch_length=10000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(milliseconds=1))
+                                    poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=500)))
     idle, stop = [time.monotonic()], asyncio.Event()
 
     async def on(m):
