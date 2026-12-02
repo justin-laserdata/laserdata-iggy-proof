@@ -7,7 +7,7 @@
 
 A secure Apache Iggy setup you can run in five minutes, from [LaserData](https://laserdata.com).
 
-It starts one Apache Iggy 0.9 server and two example services, and shows the four controls
+It starts one Apache Iggy 0.10 server and two example services, and shows the four controls
 you want before anything reaches production:
 
 | Control | How this starter does it |
@@ -58,13 +58,12 @@ connection string with `tls_ca_file=./certs/ca.pem`.
 ## Going further
 
 - **Encryption at rest:** set `IGGY_ENCRYPTION_ENABLED=true` and `IGGY_ENCRYPTION_KEY` to a
-  base64-encoded 32-byte key. Message payloads and user headers are encrypted with AES-256-GCM.
+  base64-encoded 32-byte key. Message payloads and user headers are encrypted with AES-256-GCM-SIV.
 - **Rotating a token:** mint a new PAT for the user, roll the service, then delete the old one
   (`DELETE /personal-access-tokens/{name}` or `iggy pat delete <name>` logged in as that user).
 - **Clusters:** turn on `cluster.auth` (a shared secret on every node) and `cluster.tls` for
   replica-to-replica traffic. See the LaserData guide "Secure Apache Iggy in 5 minutes".
 
-Status: scripts and Python files are syntax-checked and the SDK calls are checked against
-`apache-iggy` 0.9.0. The full `docker compose` run has not been executed yet.
+Status: the full `docker compose` run has been executed against `apache/iggy:0.10.0` and `apache-iggy` 0.10.0.
 
 Maintained by LaserData, which builds and runs Apache Iggy.

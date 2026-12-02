@@ -15,7 +15,7 @@ async def main() -> None:
     # create streams and topics, which this user is deliberately not allowed to do.)
     for n in range(1, 1_000_000):
         order = {"order_id": n, "amount_cents": 1999, "ts": time.time()}
-        await client.send_messages(STREAM, TOPIC, Partitioning.messages_key(str(n)),
+        await client.send_messages(STREAM, TOPIC, Partitioning.partition_id(n % 3),
                                    [SendMessage(json.dumps(order))])
         await asyncio.sleep(1)
 

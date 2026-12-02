@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from apache_iggy import (AutoLogin, IggyClient, Permissions, StreamPermissions,
-                         TcpConfig)
+                         TcpConfig, TopicOptions)
 
 HOST, CA = "iggy", "/certs/ca.pem"
 STREAM, TOPIC = "orders", "created"
@@ -23,7 +23,7 @@ TLS = ssl.create_default_context(cafile=CA)
 # The only two things each service may do. Everything else defaults to False.
 SERVICES = {
     "order-api": StreamPermissions(send_messages=True),
-    "billing-worker": StreamPermissions(read_topics=True),  # includes poll_messages
+    "billing-worker": StreamPermissions(read_stream=True),  # includes read_topics and poll_messages
 }
 
 
@@ -45,7 +45,7 @@ async def main() -> None:
 
     if await admin.get_stream(STREAM) is None:
         await admin.create_stream(STREAM)
-        await admin.create_topic(STREAM, TOPIC, partitions_count=3)
+        await admin.create_topic(STREAM, TOPIC, TopicOptions(partitions_count=3))
     stream_id = (await admin.get_stream(STREAM)).id
 
     for user, stream_perms in SERVICES.items():
