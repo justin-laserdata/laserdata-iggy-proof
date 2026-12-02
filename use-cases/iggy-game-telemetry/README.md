@@ -2,7 +2,7 @@
 
 Multiplayer games emit events every tick of every match, and leaderboards, live-ops and anti-cheat all run on them. This is how to carry those events with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why a tournament start is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** get every kill, pickup and currency change from game servers to leaderboards, economy monitoring and anti-cheat within a fraction of a second, without the game loop ever waiting on the network.
@@ -54,17 +54,18 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: a game server, a leaderboard and an economy watch
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0 and runs a game server with 50 matches at 128 ticks a second, a leaderboard and an economy watcher.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0 and runs a game server with 50 matches at 128 ticks a second, a leaderboard and an economy watcher.
 
   
 ```
 git clone https://github.com/laserdata/iggy-game-telemetry
 cd iggy-game-telemetry
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
+python game_server.py --matches 50 &
+sleep 2
 python leaderboard.py &
-python economy_watch.py &
-python game_server.py --matches 50
+python economy_watch.py
 ```
 
   
@@ -92,7 +93,7 @@ FLAG m0-p7 earned 5,000 in 10 s; caught … ms after the first suspicious gain
 ```
 
   
-One note on the demo: Python adds its own scheduling jitter, so tick overruns in the demo are a ceiling, not what a C++ or Rust server would see. To plug in your own servers, use Iggy's Rust, C# or Go SDKs in background mode and keep one rule: key by match.
+One note on the demo: Python adds its own scheduling jitter, so tick overruns in the demo are a ceiling, not what a C++ or Rust server would see. To plug in your own servers, use Iggy's Rust or C# SDK in background mode and keep one rule: key by match.
 
 ## Test it under launch conditions
 
@@ -124,7 +125,7 @@ Pause Iggy for five seconds while matches run, then resume it.
 docker pause iggy; sleep 5; docker unpause iggy
 ```
 
-**Pass:** the game loop keeps 128 ticks a second throughout; the producer buffers, and drops only if its buffer fills, which the server reports.
+**Pass:** the server reports how long the game loop waited and how many events it dropped. A background producer queues at most 256 sends on each worker, and this server makes one send per match each tick, so the queue fills within a fraction of a second of the pause and the tick then waits until Iggy resumes. On Iggy 0.10.0 the loop waited for the whole five-second pause and dropped nothing.
 
 ## Benchmark it against Kafka
 
@@ -155,9 +156,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A live-service game needs to know what happens on launch night. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A live-service game needs to know what happens on launch night. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -170,7 +171,7 @@ A demo on a laptop answers whether the idea works. A live-service game needs to 
 
 ## Frequently Asked Questions
 
-**Which SDK should game servers use?** Iggy has official Rust, C#, Go, Java, Python and Node.js SDKs, all with a background producer mode. Unreal and custom C++ servers can use the Rust SDK through a thin wrapper; a C++ SDK is in progress in the Iggy project.
+**Which SDK should game servers use?** Iggy has official Rust, C#, Go, Java, Python and Node.js SDKs. The Rust, C# and Python SDKs have a background producer mode; the Go, Java and Node.js SDKs send each batch directly. Unreal and custom C++ servers can use the Rust SDK through a thin wrapper; a C++ SDK is in progress in the Iggy project.
 
 **Should match state go through the log?** No. Authoritative match state stays inside the game server, tick by tick. The log carries what happened, for everyone who needs to know about it afterwards: leaderboards, economy, anti-cheat, analytics and replays.
 
@@ -178,13 +179,13 @@ A demo on a laptop answers whether the idea works. A live-service game needs to 
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not with Iggy 0.10.0. A poll can wait on the server until messages arrive (`PollOptions(max_wait=...)`, capped by the server's `deferred_poll_max_wait`, 30 s by default), so a consumer neither spins nor adds a poll interval to latency. The consumers in the repo ask the server to wait up to 100 ms.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as `apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch requests from Iggy. With the bridge off, the default, those requests get stub answers. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once, and Iggy 0.10.0 does not deduplicate on the server by message ID. A consumer that must not count an event twice has to skip duplicates itself, for example by a sequence number added to each event.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 

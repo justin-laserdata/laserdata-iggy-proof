@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, LEADERBOARD, STREAM, TELEMETRY, Window, load, msg
 
@@ -16,8 +16,9 @@ from common import DEFAULT_URL, LEADERBOARD, STREAM, TELEMETRY, Window, load, ms
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    events = await client.consumer_group("leaderboard", STREAM, TELEMETRY, polling_strategy=PollingStrategy.Next(), batch_length=5000,
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    events = await client.consumer_group("leaderboard", STREAM, TELEMETRY, polling_strategy=PollingStrategy.Next(),
+                                         poll_options=PollOptions(count=5000, max_wait=timedelta(milliseconds=100),
+                                                                  commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     out = await client.producer(STREAM, LEADERBOARD)
     kills, pending, lat = Counter(), [], Window()
 
@@ -40,7 +41,7 @@ async def main(a):
                     r = lat.flush()
                     print(f"leaderboard  kill-to-board p50 {r['p50']:6.0f}ms  p99 {r['p99']:6.0f}ms  (board refresh 500 ms)", flush=True)
 
-    await asyncio.gather(events.consume_messages(on_event, asyncio.Event()), publish())
+    await asyncio.gather(events.consume_messages(on_event, None), publish())
 
 
 if __name__ == "__main__":
