@@ -15,7 +15,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, EVENTS, STREAM, TRIGGERS, Window, load, msg
 
@@ -23,8 +23,9 @@ from common import DEFAULT_URL, EVENTS, STREAM, TRIGGERS, Window, load, msg
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    events = await client.consumer_group("triggers", STREAM, EVENTS, polling_strategy=PollingStrategy.Next(), batch_length=2000,
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    events = await client.consumer_group("triggers", STREAM, EVENTS, polling_strategy=PollingStrategy.Next(),
+                                         poll_options=PollOptions(count=2000, max_wait=timedelta(milliseconds=100),
+                                                                  commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     out = await client.producer(STREAM, TRIGGERS, topic_partitions_count=16)
     views, carts, last_seq, timers = defaultdict(deque), {}, {}, []
     in_session, lateness, n = Window(), Window(), 0
@@ -74,8 +75,9 @@ async def main(a):
             print(f"in-session offers {s['n']:>5}/s  event-to-trigger p50 {s['p50']:6.1f}ms  p99 {s['p99']:6.1f}ms  "
                   f"| cart reminders {l['n']:>5}/s  late by p99 {l['p99']:6.1f}ms  {ok} (<{a.budget_ms}ms)", flush=True)
 
+    stop = asyncio.Event()
     async with out:
-        await asyncio.gather(events.consume_messages(on_event, asyncio.Event()), tick(), report())
+        await asyncio.gather(events.consume_messages(on_event, stop), tick(), report())
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import random
 import time
 from datetime import timedelta
 
-from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
+from apache_iggy import BackgroundProducerConfig, Durability, IggyClient, Partitioning, SendMessage
 
 from common import DEFAULT_URL, EVENTS, STREAM, msg
 
@@ -20,7 +20,7 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     p = await client.producer(STREAM, EVENTS, topic_partitions_count=a.partitions, topic_durability=Durability.REPLICATED,
-                              mode=DirectProducerConfig(batch_length=1000, linger_time=timedelta(milliseconds=1)))
+                              mode=BackgroundProducerConfig(batch_length=1000, linger_time=timedelta(milliseconds=1)))
     seq, t0, due = {}, time.monotonic(), time.monotonic()
     async with p:
         while True:

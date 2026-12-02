@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions
 
 from common import DEFAULT_URL, STREAM, TRIGGERS, Window, load
 
@@ -18,8 +18,9 @@ from common import DEFAULT_URL, STREAM, TRIGGERS, Window, load
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    triggers = await client.consumer_group("sender", STREAM, TRIGGERS, polling_strategy=PollingStrategy.Next(), batch_length=1000,
-                                           auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    triggers = await client.consumer_group("sender", STREAM, TRIGGERS, polling_strategy=PollingStrategy.Next(),
+                                           poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=100),
+                                                                    commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     sent, lat, dup = OrderedDict(), Window(), 0
 
     async def on_trigger(m):
@@ -39,7 +40,8 @@ async def main(a):
             r = lat.flush()
             print(f"sent {r['n']:>5}/s  trigger-to-send p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  repeats suppressed {dup}", flush=True)
 
-    await asyncio.gather(triggers.consume_messages(on_trigger, asyncio.Event()), report())
+    stop = asyncio.Event()
+    await asyncio.gather(triggers.consume_messages(on_trigger, stop), report())
 
 
 if __name__ == "__main__":
