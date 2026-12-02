@@ -11,7 +11,7 @@ import time
 import urllib.request
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollOptions, PollingStrategy
 
 from common import DEFAULT_URL, EVENTS, STREAM, Window, load
 
@@ -26,8 +26,7 @@ def post(url, body: bytes):
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    events = await client.consumer_group("clickhouse-sink", STREAM, EVENTS, polling_strategy=PollingStrategy.Next(), batch_length=10000,
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=5))
+    events = await client.consumer_group("clickhouse-sink", STREAM, EVENTS, polling_strategy=PollingStrategy.Next(), poll_options=PollOptions(count=10000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     if a.clickhouse:
         post(a.clickhouse, DDL.encode())
     batch, fresh = [], Window()
@@ -57,7 +56,8 @@ async def main(a):
             r = fresh.flush()
             print(f"sink  event-to-queryable p50 {r['p50']:7.1f}ms  p99 {r['p99']:7.1f}ms  (flush every {a.flush_ms} ms)", flush=True)
 
-    await asyncio.gather(events.consume_messages(on_event, asyncio.Event()), flush(), report())
+    stop = asyncio.Event()
+    await asyncio.gather(events.consume_messages(on_event, stop), flush(), report())
 
 
 if __name__ == "__main__":

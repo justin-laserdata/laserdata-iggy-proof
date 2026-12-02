@@ -10,7 +10,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollOptions, PollingStrategy, SendMessage
 
 from common import ALERTS, DEFAULT_URL, EVENTS, STREAM, Window, load, msg
 
@@ -18,8 +18,7 @@ from common import ALERTS, DEFAULT_URL, EVENTS, STREAM, Window, load, msg
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    events = await client.consumer_group("alerting", STREAM, EVENTS, polling_strategy=PollingStrategy.Last(), batch_length=5000,
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(milliseconds=1))
+    events = await client.consumer_group("alerting", STREAM, EVENTS, polling_strategy=PollingStrategy.Last(), poll_options=PollOptions(count=5000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     out = await client.producer(STREAM, ALERTS)
     win = defaultdict(deque)          # service -> (time, is_error) over the last 10 s
     firing, lag, incident_ns = set(), Window(), None
@@ -52,8 +51,12 @@ async def main(a):
             print(f"{r['n']:>8,} events/s  ingest-to-alerter p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  "
                   f"p99.9 {r['p999']:6.1f}ms  firing {len(firing)}", flush=True)
 
-    async with out:
-        await asyncio.gather(events.consume_messages(on_event, asyncio.Event()), report())
+    stop = asyncio.Event()
+    try:
+        async with out:
+            await asyncio.gather(events.consume_messages(on_event, stop), report())
+    finally:
+        await events.shutdown()
 
 
 if __name__ == "__main__":

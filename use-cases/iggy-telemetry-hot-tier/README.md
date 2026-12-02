@@ -2,7 +2,7 @@
 
 Observability platforms and internal platform teams move gigabytes of logs, metrics and traces every second, and alerts depend on the freshest of it. This is how to build that hot tier with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why an incident is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** carry every log line, metric and span to alerting and storage fast enough that alerts fire within seconds, keep it writable and readable through maintenance, and do it at a cost per GB that makes sense.
@@ -54,14 +54,14 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: emitters, an alerter and a ClickHouse sink
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0 and ClickHouse, simulates 200 services, and runs the alerter and the sink.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0 and ClickHouse, simulates 200 services, and runs the alerter and the sink.
 
   
 ```
 git clone https://github.com/laserdata/iggy-telemetry-hot-tier
 cd iggy-telemetry-hot-tier
-docker compose up -d                 # Apache Iggy 0.9.0 :8090, ClickHouse :8123
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 :8090, ClickHouse :8123
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python emitter.py --rate 20000 &
 python alerter.py &
 python sink.py
@@ -162,9 +162,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. An observability pipeline needs to know what happens during a major incident and an upgrade. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. An observability pipeline needs to know what happens during a major incident and an upgrade. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -185,13 +185,13 @@ A demo on a laptop answers whether the idea works. An observability pipeline nee
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not with deferred polling. The consumers in the repo ask the server to hold each poll for up to one second until a message arrives, so a new event is returned when it lands rather than at the next poll, without the client spinning. The benchmark reports client CPU next to latency.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as `apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch requests from Iggy. With the bridge off, the default, those requests get stub answers. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Consumers should therefore tolerate seeing an event twice. On the producer side, the server recognises a send that a client retries within the same session, so a retry after a lost reply is not written twice.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
