@@ -7,7 +7,7 @@ kubectl get ns "$NS" >/dev/null 2>&1 || kubectl create ns "$NS"
 JWT="$(head -c 32 /dev/urandom | base64)"
 kubectl -n "$NS" create secret generic iggy-cluster-secrets \
   --from-literal=username=admin \
-  --from-literal=password="$(head -c 24 /dev/urandom | base64)" \
+  --from-literal=password="$(openssl rand -hex 24)" \
   --from-literal=clusterSharedSecret="$(head -c 32 /dev/urandom | base64)" \
   --from-literal=jwtEncodingSecret="$JWT" \
   --from-literal=jwtDecodingSecret="$JWT" \

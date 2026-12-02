@@ -12,10 +12,9 @@ import asyncio
 import json
 import os
 import time
-from urllib.parse import quote
 
 from apache_iggy import (Consumer, Durability, IggyClient, Partitioning,
-                         PollingStrategy, SendMessage)
+                         PollingStrategy, PollOptions, SendMessage, TopicOptions)
 
 SEED = os.environ["IGGY_SEED"]
 USER, PASSWORD = os.environ["IGGY_USERNAME"], os.environ["IGGY_PASSWORD"]
@@ -25,7 +24,7 @@ STREAM, TOPIC = f"loss-check-{int(time.time())}", "seq"
 
 async def connect() -> IggyClient:
     client = IggyClient.from_connection_string(
-        f"iggy://{quote(USER, safe='')}:{quote(PASSWORD, safe='')}@{SEED}")
+        f"iggy://{USER}:{PASSWORD}@{SEED}")
     await client.connect()
     return client
 
@@ -35,8 +34,9 @@ async def main() -> None:
     await client.create_stream(STREAM)
     # One partition keeps the read-back simple; persisted means an ack waits for
     # a stable-storage copy on a quorum.
-    await client.create_topic(STREAM, TOPIC, partitions_count=1,
-                              durability=Durability.PERSISTED)
+    await client.create_topic(STREAM, TOPIC, TopicOptions(
+        partitions_count=1, durability=Durability.PERSISTED,
+        consumer_offset_durability=Durability.PERSISTED))
 
     acked, attempts, errors, seq = set(), 0, 0, 0
     deadline = time.monotonic() + DURATION
@@ -59,9 +59,10 @@ async def main() -> None:
     found, offset = {}, 0
     consumer = Consumer.Single("loss-check")
     while True:
-        batch = await client.poll_messages(STREAM, TOPIC, consumer=consumer,
-                                           polling_strategy=PollingStrategy.Offset(offset),
-                                           count=1000, auto_commit=False, partition_id=0)
+        polled = await client.poll_messages(STREAM, TOPIC, partition_id=0, consumer=consumer,
+                                            polling_strategy=PollingStrategy.Offset(offset),
+                                            options=PollOptions(count=1000))
+        batch = polled.messages
         if not batch:
             break
         for m in batch:
