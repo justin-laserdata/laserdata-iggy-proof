@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
 from common import DEFAULT_URL, ORDERS, STREAM, Window, load
 
@@ -20,7 +20,7 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     log = await client.consumer_group(f"positions-{os.getpid()}", STREAM, ORDERS, polling_strategy=PollingStrategy.First(),
-                                      batch_length=10000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(microseconds=200))
+                                      poll_options=PollOptions(count=10000, max_wait=timedelta(seconds=1)))
     pos, n, lat, t0, live = defaultdict(int), 0, Window(), time.monotonic(), False
 
     async def on_event(m):
@@ -44,7 +44,7 @@ async def main(a):
                 print(f"positions  fill-to-position p50 {r['p50']:6.2f}ms  p99 {r['p99']:6.2f}ms  accounts with positions "
                       f"{len({k[0] for k in pos}):,}", flush=True)
 
-    await asyncio.gather(log.consume_messages(on_event, asyncio.Event()), report())
+    await asyncio.gather(log.consume_messages(on_event, None), report())
 
 
 if __name__ == "__main__":

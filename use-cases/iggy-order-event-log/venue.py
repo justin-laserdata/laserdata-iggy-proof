@@ -7,7 +7,7 @@ import random
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, ORDERS, STREAM, load, msg
 
@@ -15,8 +15,9 @@ from common import DEFAULT_URL, ORDERS, STREAM, load, msg
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    orders = await client.consumer_group("venue", STREAM, ORDERS, polling_strategy=PollingStrategy.Last(), batch_length=2000,
-                                         auto_commit=AutoCommit.Interval(timedelta(milliseconds=500)), poll_interval=timedelta(microseconds=200))
+    orders = await client.consumer_group("venue", STREAM, ORDERS, polling_strategy=PollingStrategy.Last(),
+                                         poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1),
+                                                                  commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(milliseconds=500)))))
     out = await client.producer(STREAM, ORDERS)
     seq = defaultdict(lambda: 10**9)          # venue events use their own sequence range per account
 
@@ -31,7 +32,7 @@ async def main(a):
                                          Partitioning.messages_key(o["acct"]))
 
     async with out:
-        await orders.consume_messages(on_order, asyncio.Event())
+        await orders.consume_messages(on_order, None)
 
 
 if __name__ == "__main__":

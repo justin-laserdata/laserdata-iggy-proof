@@ -2,7 +2,7 @@
 
 Brokers and exchanges write every order, fill and cancel to a durable log before telling the customer it was accepted, and rebuild positions from that log after any failure. This is how to build that log with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why the market open is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** write each order event durably and in order per account before acknowledging it, keep that acknowledgement to a few milliseconds at the market open, and rebuild positions from the log quickly after any failure.
@@ -54,16 +54,16 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: order management, a venue and positions
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, an order management service taking 2,000 orders a second, a simulated venue and a positions service.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, an order management service taking 2,000 orders a second, a simulated venue and a positions service.
 
   
 ```
 git clone https://github.com/laserdata/iggy-order-event-log
 cd iggy-order-event-log
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
-python venue.py &
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python oms.py --rate 2000 &
+python venue.py &
 python positions.py
 ```
 
@@ -116,7 +116,7 @@ python oms.py --rate 2000 --burst 5 --open-at 30
 
 ### Orders on disk
 
-Repeat with every order written to disk before it is acknowledged.
+Repeat with every order written to disk before it is acknowledged. Durability is fixed when the topic is created, and the first run created it as replicated, so stop the services and start a new server first with `docker compose down && docker compose up -d`.
 
 ```
 python oms.py --rate 2000 --persisted
@@ -164,9 +164,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. An order log needs to know what happens when a node dies at the open. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. An order log needs to know what happens when a node dies at the open. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -187,11 +187,11 @@ A demo on a laptop answers whether the idea works. An order log needs to know wh
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not much. In Iggy 0.10.0 the server holds a poll until a message arrives or the poll's `max_wait` passes, so a consumer gets a new message without waiting for its next poll and does not spin while the log is idle. The benchmark reports client CPU next to latency.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as `apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch requests from Iggy. With the bridge off, the default, those requests get stub answers. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
