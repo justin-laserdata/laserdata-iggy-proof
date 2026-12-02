@@ -2,7 +2,7 @@
 so pacing and frequency capping can be compared side by side.
 
 Map your records to the kit's JSON shape in to_msg(): wins need campaign and price,
-impressions need campaign and user. Needs: pip install confluent-kafka apache-iggy==0.9.0
+impressions need campaign and user. Needs: pip install confluent-kafka apache-iggy==0.10.0
 """
 import argparse
 import asyncio

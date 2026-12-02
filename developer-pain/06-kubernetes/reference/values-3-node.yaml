@@ -1,6 +1,6 @@
-# LaserData reference values for a three-node Apache Iggy 0.9 cluster.
+# LaserData reference values for a three-node Apache Iggy 0.10 cluster.
 # Based on helm/charts/iggy/examples/cluster-3-node.yaml from apache/iggy
-# (chart 0.6.0). Install one release per node; only selfReplicaId and the
+# (chart 0.7.0). Install one release per node; only selfReplicaId and the
 # nodeSelector differ between releases (see install.sh).
 
 ui:
@@ -9,7 +9,7 @@ ui:
 server:
   hostNetwork: true            # required: the replica listener binds the roster ip
   image:
-    tag: "0.9.0"               # pin a release; the chart default follows edge builds
+    tag: "0.10.0"              # pin a release; the chart default follows edge builds
     pullPolicy: IfNotPresent
 
   users:
@@ -25,7 +25,7 @@ server:
 
   encryption:
     enabled: true
-    configVersion: flat        # 0.9.0 reads [encryption]; "auto" only knows edge tags
+    configVersion: flat        # 0.10.0 reads [encryption]; "auto" only knows edge tags
     existingSecret:
       name: iggy-cluster-secrets
 

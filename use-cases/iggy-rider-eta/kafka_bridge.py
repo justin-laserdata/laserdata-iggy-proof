@@ -2,7 +2,7 @@
 so dispatch and ETA can be compared side by side.
 
 Map your records to the kit's JSON shape in to_msg(): pings need c (courier id), seq, lat and lon.
-Needs: pip install confluent-kafka apache-iggy==0.9.0
+Needs: pip install confluent-kafka apache-iggy==0.10.0
 """
 import argparse
 import asyncio

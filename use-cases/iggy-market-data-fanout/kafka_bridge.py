@@ -3,7 +3,7 @@
 Nothing changes on the Kafka side: this is one more Kafka consumer group. Each record's key
 (the symbol) becomes the Iggy partition key, so per-symbol order is kept. The desks expect the
 kit's tick format: adapt common.unpack() to your feed's encoding (it needs symbol, sequence, send time).
-Needs: pip install confluent-kafka apache-iggy==0.9.0
+Needs: pip install confluent-kafka apache-iggy==0.10.0
 """
 import argparse
 import asyncio

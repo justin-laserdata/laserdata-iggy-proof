@@ -3,7 +3,7 @@
 # personal access tokens. From LaserData.
 services:
   iggy:
-    image: apache/iggy:0.9.0
+    image: apache/iggy:0.10.0
     cap_add: [SYS_NICE]                 # io_uring + core pinning
     security_opt: ["seccomp=unconfined"]
     ulimits:

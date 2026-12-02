@@ -12,6 +12,6 @@
     "producer": "node dist/producer.js",
     "consumer": "node dist/consumer.js"
   },
-  "dependencies": { "apache-iggy": "0.10.0" },
+  "dependencies": { "apache-iggy": "0.11.0" },
   "devDependencies": { "typescript": "5.6.3", "@types/node": "22.10.2" }
 }

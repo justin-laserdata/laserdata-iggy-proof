@@ -2,7 +2,7 @@
 so positions and risk can be compared side by side.
 
 Map your records to the kit's JSON shape in to_msg(): events need acct, seq, order, t (lifecycle step), sym, qty and px.
-Needs: pip install confluent-kafka apache-iggy==0.9.0
+Needs: pip install confluent-kafka apache-iggy==0.10.0
 """
 import argparse
 import asyncio

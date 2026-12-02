@@ -1,13 +1,17 @@
 # Two Apache Iggy servers: one plays the edge gateway, one the cloud region.
 # The image is published for linux/amd64 and linux/arm64, so the edge one also runs on ARM gateways.
 x-iggy: &iggy
-  image: apache/iggy:0.9.0
+  image: apache/iggy:0.10.0
   cap_add: [SYS_NICE]
   security_opt: [seccomp:unconfined]
   ulimits:
     memlock: { soft: -1, hard: -1 }
   environment:
     - IGGY_NODE_ADVERTISED_ADDRESS=localhost
+    - IGGY_ROOT_USERNAME=iggy
+    - IGGY_ROOT_PASSWORD=iggy
+    - IGGY_TCP_ADDRESS=0.0.0.0:8090
+    - IGGY_HTTP_ADDRESS=0.0.0.0:3000
 services:
   iggy-cloud:
     <<: *iggy

@@ -1,7 +1,7 @@
 """Shadow an existing Kafka topic of live events into Iggy, keyed by match, without touching Kafka.
 
 The gateways expect the kit's JSON event shape ({"m","seq","t","ns",...}); map your events to it
-in to_event() below. Needs: pip install confluent-kafka apache-iggy==0.9.0
+in to_event() below. Needs: pip install confluent-kafka apache-iggy==0.10.0
 """
 import argparse
 import asyncio
