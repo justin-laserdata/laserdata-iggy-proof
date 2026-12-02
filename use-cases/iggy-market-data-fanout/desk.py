@@ -8,7 +8,7 @@ import asyncio
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions
 
 from common import DEFAULT_URL, STREAM, TOPIC, Window, unpack
 
@@ -19,9 +19,7 @@ async def main(a):
     consumer = await client.consumer_group(
         a.name, STREAM, TOPIC,
         polling_strategy=PollingStrategy.Last() if a.from_now else PollingStrategy.Next(),
-        batch_length=1000,
-        auto_commit=AutoCommit.Interval(timedelta(seconds=1)),
-        poll_interval=timedelta(microseconds=100),
+        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))),
     )
     last, gaps, win, stop = {}, 0, Window(), asyncio.Event()
 
@@ -42,7 +40,8 @@ async def main(a):
                   f"p99.9 {r['p999']:7.0f}µs  max {r['max']:7.0f}µs  gaps {gaps}  {ok} (<{a.budget_us:,}µs)",
                   flush=True)
 
-    await consumer.consume_messages(on_tick, stop)
+    async with consumer:
+        await consumer.consume_messages(on_tick, stop)
 
 
 if __name__ == "__main__":

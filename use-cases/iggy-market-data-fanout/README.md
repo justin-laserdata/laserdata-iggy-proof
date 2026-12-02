@@ -9,7 +9,7 @@ whether it works, and lets you test it on your own machines.
 - **Why Iggy:** Rust, thread-per-core, no garbage collector; consumer groups read one copy of the data; replay by timestamp; replicated writes since 0.9.
 - **What you get:** a five-minute demo, three market-open tests with pass lines, and a benchmark against latency-tuned Kafka anyone can rerun.
 
-> Status: draft. The code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0`
+> Status: draft. The code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0`
 > image. Benchmark runs are pending; no results are published yet.
 
 ## The problem: every trading system needs every tick at the opening bell
@@ -75,11 +75,11 @@ That removes classes of stalls. It does not make disks or networks faster.
 
 ## Build the fan-out: a feed, four desks and a late joiner
 
-Needs Docker and Python 3.10+.
+Needs Docker and Python 3.11+.
 
 ```bash
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python feed.py --rate 20000 &        # 500 symbols, 128-byte ticks
 python desk.py --name risk &
 python desk.py --name pnl
@@ -98,7 +98,11 @@ A desk ([`desk.py`](desk.py)) is a consumer group that measures send-to-receive 
 ```python
 desk = await client.consumer_group("risk", "market", "ticks",
     polling_strategy=PollingStrategy.Next(),
-    auto_commit=AutoCommit.Interval(timedelta(seconds=1)))
+    poll_options=PollOptions(
+        max_wait=timedelta(seconds=1),
+        commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1))),
+    ),
+)
 ```
 
 The late joiner ([`late_joiner.py`](late_joiner.py)) is the same consumer with
@@ -141,7 +145,7 @@ python bench/compare.py results.csv                 # p99 vs rate, 5 ms line dra
 
 ## Running it in production
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Viewstamped Replication; 3 nodes tolerate 1 failure, 5 tolerate 2; SDKs follow the leader and fail over |
 | Durability | Per topic: `replicated` acks once a quorum holds the write (like `acks=all`); `persisted` also waits for stable storage |
@@ -161,19 +165,23 @@ neither fsyncs per message by default. The benchmark also runs `persisted` again
 **What happens when a node dies?** A new leader is elected for the affected partitions and SDKs redirect.
 Desks resume from committed offsets; sequence numbers show anything skipped. The benchmark kills a leader mid-run.
 
-**Doesn't polling add latency?** Up to the poll interval. Desks poll every 100 µs; the benchmark reports
-client CPU alongside latency. Deferred polling is on the Iggy roadmap.
+**Doesn't polling add latency?** Not with a server-side wait. In Iggy 0.10.0 a poll can ask the server to
+hold it until data arrives: each desk passes `PollOptions(max_wait=timedelta(seconds=1))`, and the server
+answers as soon as a tick is there or the second runs out. The server caps the wait with
+`sharding.deferred_poll_max_wait`, 30 seconds by default.
 
 **How is end-to-end measured across machines?** Each tick carries its send time. Producers and consumers
 share the load-generator host in the benchmark; across hosts, use PTP or chrony.
 
-**Can I keep my Kafka producers?** Not directly yet: the Kafka gateway does not accept produce/fetch in 0.9.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as
+`apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch
+requests from Iggy. With the bridge off, the default, those requests get stub answers.
 To shadow an existing feed, run [`kafka_bridge.py`](kafka_bridge.py), which copies a Kafka tick topic into Iggy keyed by symbol.
 
-**Exactly-once?** No, at-least-once. Desks skip ticks they have seen by sequence number; Iggy can also
-deduplicate on the server by message ID.
+**Exactly-once?** No, at-least-once. Desks skip ticks they have seen by sequence number; Iggy 0.10.0
+does not deduplicate by message ID. The server only keeps a producer's retried request from being written twice.
 
-**Is 0.9 mature enough?** Clustering shipped in September 2026 and 0.9 changed the wire and disk formats.
+**Is 0.10 mature enough?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November.
 Start with a shadow run beside your existing feed and decide on your own market opens.
 
 ## Where it does not fit
