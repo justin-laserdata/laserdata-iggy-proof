@@ -15,7 +15,7 @@ from collections import defaultdict, deque
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 from websockets.asyncio.server import serve
 
 from common import DEFAULT_URL, EVENTS, STREAM
@@ -43,7 +43,7 @@ async def pump(a):
     consumer = await client.consumer_group(
         f"gateway-{a.id}-{os.getpid()}", STREAM, EVENTS,
         polling_strategy=PollingStrategy.Timestamp(int((time.time() - a.replay) * 1_000_000)),
-        batch_length=1000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(milliseconds=1))
+        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=1)))
 
     async def on_event(m):
         raw = m.payload()
@@ -58,7 +58,7 @@ async def pump(a):
         for ws in dead:
             screens[match].discard(ws)
 
-    await consumer.consume_messages(on_event, asyncio.Event())
+    await consumer.consume_messages(on_event, None)
 
 
 async def main(a):

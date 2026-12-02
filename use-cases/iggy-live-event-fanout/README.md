@@ -2,7 +2,7 @@
 
 Sports apps, streaming services and sportsbooks send every score change, odds move and reaction to every viewer during a live game. This is how to build that layer with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why the biggest moment of the game is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** deliver every score, odds change and suspension to every screen watching a game, in order, within about a second, including in the seconds after a goal when everything spikes at once.
@@ -54,14 +54,14 @@ Iggy avoids the first by design: it is written in Rust, so there is no garbage c
 
 ## Build it: a match feed, push gateways and a scoreboard
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, runs a feed for 50 games, starts two gateways and opens 2,000 simulated screens.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, runs a feed for 50 games, starts two gateways and opens 2,000 simulated screens.
 
   
 ```
 git clone https://github.com/laserdata/iggy-live-event-fanout
 cd iggy-live-event-fanout
-docker compose up -d                       # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt            # apache-iggy 0.9.0, websockets
+docker compose up -d                       # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt            # apache-iggy 0.10.0, websockets
 python match_feed.py --rate 2000 &          # 50 games, odds moves and scores
 python aggregator.py &                      # reactions → counts every 250 ms
 python gateway.py --id g1 --port 8765 &
@@ -138,7 +138,7 @@ Stop one gateway with Ctrl-C during the game. Its screens reconnect to the other
 python gateway.py --id g1 --port 8765
 ```
 
-**Pass:** every screen resumes with 0 gaps and 0 duplicates, and the restarted gateway serves resumes as soon as its two-minute replay finishes.
+**Pass:** every screen resumes with 0 gaps. A screen that reconnects to the restarted gateway while it replays its two minutes is also sent events it already has; it drops them and counts them as `dup`.
 
 ### Reconnect storm
 
@@ -179,13 +179,13 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A live final needs to know what happens on a bad night. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A live final needs to know what happens on a bad night. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
-| Retention and replay | Set message expiry per topic. A few hours covers resumes and gateway rebuilds; S3 archiving keeps full games for replays and settlement. |
+| Retention and replay | Set message expiry per topic. A few hours covers resumes and gateway rebuilds; The S3 sink connector copies full games to S3 for replays and settlement. |
 | Security | TLS on TCP, QUIC, WebSocket and HTTP. Users, permissions and access tokens. Optional AES-256-GCM encryption of message payloads. |
 | Observability | Prometheus metrics from the server. The simulated screens add per-second p99, gaps and resume counts from the viewer's side. |
 | Clients | Official SDKs for Rust, Go, Java, C#, Python and Node.js, so producers and consumers keep their languages. |
@@ -202,14 +202,14 @@ A demo on a laptop answers whether the idea works. A live final needs to know wh
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not in Iggy 0.10.0. A consumer can ask the server to hold a poll until a message arrives (`max_wait` in the poll options, up to the server's `deferred_poll_max_wait`, 30 seconds by default), so a gateway is answered when an event lands instead of polling an empty topic in a loop.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as `apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch requests from Iggy. With the bridge off, the default, those requests get stub answers. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy 0.10.0 does not deduplicate by message ID. The server only keeps a producer's retried request from being written twice.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
-The video stream itself belongs to a CDN, not a log. Long-term storage of every play for analytics is cheaper on object storage. Workflows that depend on Kafka Connect or Kafka transactions should wait for Iggy's Kafka-compatible gateway. Iggy's place is the live path: events in, every gateway out, resume and replay.
+The video stream itself belongs to a CDN, not a log. Long-term storage of every play for analytics is cheaper on object storage. Workflows that depend on Kafka Connect should wait for Iggy's Kafka-compatible gateway to cover them. Workflows that depend on Kafka transactions should stay on Kafka, because the gateway does not support transactions and they are not planned. Iggy's place is the live path: events in, every gateway out, resume and replay.

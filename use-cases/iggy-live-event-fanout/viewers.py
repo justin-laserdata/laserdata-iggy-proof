@@ -24,7 +24,7 @@ async def screen(gateways, match):
     while True:
         url = f"{random.choice(gateways)}/?match={match}&after={last}"
         try:
-            async with connect(url, max_queue=None) as ws:
+            async with connect(url) as ws:
                 if last:
                     stats["resumes"] += 1
                 stop = asyncio.ensure_future(storm.wait())
@@ -53,9 +53,9 @@ async def report(budget):
     while True:
         await asyncio.sleep(1)
         r = win.flush()
-        ok = "PASS" if r["p99"] < budget else "FAIL"
+        ok = "PASS" if r["n"] and r["p99"] < budget else "FAIL"
         print(f"{r['n']:>8,} events/s to screens  p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  "
-              f"p99.9 {r['p999']:6.1f}ms  gaps {stats['gaps']}  resumes {stats['resumes']}  {ok} (<{budget}ms)", flush=True)
+              f"p99.9 {r['p999']:6.1f}ms  gaps {stats['gaps']}  dup {stats['dup']}  resumes {stats['resumes']}  {ok} (<{budget}ms)", flush=True)
 
 
 async def main(a):

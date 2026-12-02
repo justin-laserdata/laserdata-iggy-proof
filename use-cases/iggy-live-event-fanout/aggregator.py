@@ -10,7 +10,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, EVENTS, REACTIONS, STREAM, Window, event
 
@@ -18,10 +18,11 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await client.producer(STREAM, EVENTS)
+    await client.producer(STREAM, REACTIONS, topic_partitions_count=16)
     consumer = await client.consumer_group("aggregator", STREAM, REACTIONS,
-                                           polling_strategy=PollingStrategy.Next(), batch_length=5000,
-                                           auto_commit=AutoCommit.Interval(timedelta(seconds=1)),
-                                           poll_interval=timedelta(milliseconds=1))
+                                           polling_strategy=PollingStrategy.Next(),
+                                           poll_options=PollOptions(count=5000, max_wait=timedelta(seconds=1),
+                                                                    commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     counts, lag = defaultdict(Counter), Window()
 
     async def on_reaction(m):
@@ -42,7 +43,7 @@ async def main(a):
                     r = lag.flush()
                     print(f"{r['n']:>9,} reactions/s ingested  lag p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  p99.9 {r['p999']:6.1f}ms", flush=True)
 
-    await asyncio.gather(consumer.consume_messages(on_reaction, asyncio.Event()), flush())
+    await asyncio.gather(consumer.consume_messages(on_reaction, None), flush())
 
 
 if __name__ == "__main__":

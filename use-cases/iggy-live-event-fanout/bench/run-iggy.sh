@@ -22,5 +22,5 @@ for RATE in 100000 500000 1000000 2000000; do
     tcp --server-address "$SERVER" \
     output --identifier "live-reactions-${RATE}" --remark "replicated,80B,16p" --gitref "$GIT"
 done
-# 3. The big moment: run match_feed.py --rate 10000 --goal-at 300 with gateway.py x N and viewers.py,
+# 3. The big moment: run match_feed.py --rate 10000 --matches 500 --goal-at 300 with gateway.py x N and viewers.py,
 #    and record the per-second p99 printed by viewers.py through the burst.
