@@ -19,9 +19,11 @@ not batching. Consumers poll the next messages for their group with auto-commit.
 ## Run
 
 ```bash
-# Iggy 0.9.0 on the broker hosts
+# Iggy 0.10.0 on the broker hosts
 docker run -d --network host --cap-add SYS_NICE --security-opt seccomp=unconfined \
-  --ulimit memlock=-1:-1 -e IGGY_ROOT_USERNAME=iggy -e IGGY_ROOT_PASSWORD=iggy apache/iggy:0.9.0
+  --ulimit memlock=-1:-1 -e IGGY_ROOT_USERNAME=iggy -e IGGY_ROOT_PASSWORD=iggy \
+  -e IGGY_TCP_ADDRESS=0.0.0.0:8090 -e IGGY_NODE_ADVERTISED_ADDRESS=<this broker's host name> \
+  apache/iggy:0.10.0
 
 bin/benchmark --drivers driver-iggy/iggy.yaml workloads/latency-under-5ms.yaml
 ```

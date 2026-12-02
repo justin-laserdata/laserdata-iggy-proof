@@ -22,7 +22,6 @@ import io.openmessaging.benchmark.driver.BenchmarkProducer;
 import io.openmessaging.benchmark.driver.ConsumerCallback;
 import java.io.File;
 import java.io.IOException;
-import java.math.BigInteger;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,7 +31,6 @@ import org.apache.iggy.client.async.tcp.AsyncIggyTcpClient;
 import org.apache.iggy.identifier.ConsumerId;
 import org.apache.iggy.identifier.StreamId;
 import org.apache.iggy.identifier.TopicId;
-import org.apache.iggy.topic.CompressionAlgorithm;
 
 /**
  * OpenMessaging Benchmark driver for Apache Iggy.
@@ -81,15 +79,9 @@ public class IggyBenchmarkDriver implements BenchmarkDriver {
 
     @Override
     public CompletableFuture<Void> createTopic(String topic, int partitions) {
-        // Expiry and max size of zero mean the server defaults; retention is not part of the benchmark.
+        // Server defaults for every topic setting; retention is not part of the benchmark.
         return admin.topics()
-                .createTopic(
-                        StreamId.of(config.streamName),
-                        (long) partitions,
-                        CompressionAlgorithm.None,
-                        BigInteger.ZERO,
-                        BigInteger.ZERO,
-                        topic)
+                .createTopic(StreamId.of(config.streamName), topic, (long) partitions)
                 .thenApply(t -> null);
     }
 
@@ -99,7 +91,8 @@ public class IggyBenchmarkDriver implements BenchmarkDriver {
                 .thenApply(
                         client -> {
                             IggyBenchmarkProducer p =
-                                    new IggyBenchmarkProducer(client, StreamId.of(config.streamName), TopicId.of(topic));
+                                    new IggyBenchmarkProducer(
+                                            client, StreamId.of(config.streamName), TopicId.of(topic));
                             resources.add(p);
                             return p;
                         });
@@ -110,6 +103,7 @@ public class IggyBenchmarkDriver implements BenchmarkDriver {
             String topic, String subscriptionName, ConsumerCallback consumerCallback) {
         StreamId stream = StreamId.of(config.streamName);
         TopicId topicId = TopicId.of(topic);
+        ConsumerId member = ConsumerId.of(subscriptionName);
         return connect()
                 .thenCompose(
                         client ->
@@ -120,12 +114,13 @@ public class IggyBenchmarkDriver implements BenchmarkDriver {
                                         .thenCompose(
                                                 v ->
                                                         client.consumerGroups()
-                                                                .joinConsumerGroup(stream, topicId, ConsumerId.of(subscriptionName)))
+                                                                .joinConsumerGroup(stream, topicId, member))
                                         .thenApply(
                                                 v -> {
                                                     IggyBenchmarkConsumer c =
                                                             new IggyBenchmarkConsumer(
-                                                                    client, stream, topicId, subscriptionName, config, consumerCallback);
+                                                                    client, stream, topicId,
+                                                                    subscriptionName, config, consumerCallback);
                                                     resources.add(c);
                                                     return c;
                                                 }));

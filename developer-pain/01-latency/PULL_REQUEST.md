@@ -8,7 +8,7 @@ so Iggy can be measured with the same framework and workloads as every other sys
 ## What's included
 
 - `driver-iggy`: driver, producer, consumer and config, using the official `org.apache.iggy:iggy`
-  0.9.0 Java SDK (async TCP client).
+  0.10.0 Java SDK (async TCP client).
 - `driver-iggy/iggy.yaml`: driver config with Iggy's defaults.
 - Registration in the root `pom.xml` modules and in `benchmark-framework/pom.xml`.
 
@@ -21,8 +21,8 @@ so Iggy can be measured with the same framework and workloads as every other sys
 
 ## Testing
 
-- [x] Compiles against `org.apache.iggy:iggy:0.9.0`.
-- [ ] `simple-workload` against a single Iggy 0.9.0 node. <!-- run before opening the PR -->
+- [x] Compiles against `org.apache.iggy:iggy:0.10.0`.
+- [ ] `simple-workload` against a single Iggy 0.10.0 node. <!-- run before opening the PR -->
 - [ ] 30-minute `latency-under-5ms` against a 3-node cluster. <!-- run before opening the PR -->
 
 Disclosure: I work at LaserData, which builds and runs Apache Iggy. Happy to maintain this driver.
