@@ -9,7 +9,7 @@ import os
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, ETA, PINGS, STREAM, Window, km, load, msg
 
@@ -19,12 +19,11 @@ SPEED_KMH = 18.0
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    poll = dict(batch_length=2000, poll_interval=timedelta(milliseconds=1))
     assigned = await client.consumer_group(f"eta-assign-{os.getpid()}", STREAM, ETA,
                                            polling_strategy=PollingStrategy.Timestamp(int((time.time() - 120) * 1e6)),
-                                           auto_commit=AutoCommit.Disabled(), **poll)
+                                           poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1)))
     pings = await client.consumer_group("eta", STREAM, PINGS, polling_strategy=PollingStrategy.Last(),
-                                        auto_commit=AutoCommit.Interval(timedelta(seconds=1)), **poll)
+                                        poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     out = await client.producer(STREAM, ETA)
     active, lat = {}, Window()     # courier -> (order, dest_lat, dest_lon)
 
@@ -51,9 +50,10 @@ async def main(a):
             print(f"{r['n']:>6} ETA updates/s  ping-to-ETA p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  p99.9 {r['p999']:6.1f}ms  "
                   f"active deliveries {len(active):,}  {ok} (<{a.budget_ms}ms)", flush=True)
 
-    async with out:
-        await asyncio.gather(assigned.consume_messages(on_assign, asyncio.Event()),
-                             pings.consume_messages(on_ping, asyncio.Event()), report())
+    stop = asyncio.Event()
+    async with out, assigned, pings:
+        await asyncio.gather(assigned.consume_messages(on_assign, stop),
+                             pings.consume_messages(on_ping, stop), report())
 
 
 if __name__ == "__main__":

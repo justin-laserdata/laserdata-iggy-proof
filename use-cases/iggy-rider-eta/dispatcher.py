@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, ETA, ORDERS, PINGS, STREAM, Window, cell, km, load, msg
 
@@ -19,12 +19,11 @@ from common import DEFAULT_URL, ETA, ORDERS, PINGS, STREAM, Window, cell, km, lo
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    poll = dict(batch_length=2000, poll_interval=timedelta(milliseconds=1))
     pings = await client.consumer_group(f"dispatch-pings-{os.getpid()}", STREAM, PINGS,
                                         polling_strategy=PollingStrategy.Timestamp(int((time.time() - 30) * 1e6)),
-                                        auto_commit=AutoCommit.Disabled(), **poll)
+                                        poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1)))
     orders = await client.consumer_group("dispatch-orders", STREAM, ORDERS, polling_strategy=PollingStrategy.Next(),
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), **poll)
+                                         poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     out = await client.producer(STREAM, ETA, topic_partitions_count=8)
     last = {}                      # courier -> (lat, lon, ns, seq)
     grid = defaultdict(set)        # cell -> couriers
@@ -71,9 +70,10 @@ async def main(a):
             print(f"{r['n']:>5} dispatched/s  position age at dispatch p50 {r['p50']:7.0f}ms  p99 {r['p99']:7.0f}ms  "
                   f"couriers known {len(last):,}", flush=True)
 
-    async with out:
-        await asyncio.gather(pings.consume_messages(on_ping, asyncio.Event()),
-                             orders.consume_messages(on_order, asyncio.Event()), report())
+    stop = asyncio.Event()
+    async with out, pings, orders:
+        await asyncio.gather(pings.consume_messages(on_ping, stop),
+                             orders.consume_messages(on_order, stop), report())
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from common import CITY, DEFAULT_URL, ORDERS, PINGS, QUIC_URL, STREAM, msg
 async def main(a):
     client = IggyClient.from_connection_string(QUIC_URL if a.transport == "quic" else a.url)
     await client.connect()
-    cfg = DirectProducerConfig(batch_length=500, linger_time=timedelta(milliseconds=1))
+    cfg = DirectProducerConfig(batch_length=500, linger_time=timedelta(0))
     pings = await client.producer(STREAM, PINGS, topic_partitions_count=a.partitions, mode=cfg, topic_durability=Durability.REPLICATED)
     orders = await client.producer(STREAM, ORDERS, topic_partitions_count=4, mode=cfg, topic_durability=Durability.REPLICATED)
     lat0, lon0, lat1, lon1 = CITY
