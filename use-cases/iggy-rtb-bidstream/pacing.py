@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, SendMessage
 
 from common import BUDGET, CAMPAIGNS, DEFAULT_URL, STREAM, WINS, Window, load, msg
 
@@ -20,8 +20,10 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await client.producer(STREAM, BUDGET, topic_partitions_count=1)
-    wins = await client.consumer_group("pacing", STREAM, WINS, polling_strategy=PollingStrategy.Next(), batch_length=1000,
-                                       auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(microseconds=200))
+    wins = await client.consumer_group("pacing", STREAM, WINS, polling_strategy=PollingStrategy.Next(),
+                                       poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=1),
+                                                                commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))),
+                                       init_retries=60, init_retry_interval=timedelta(seconds=1))
     spend, over, paused, lag = defaultdict(float), defaultdict(float), set(), Window()
     minute = int(time.time() // 60)
 
@@ -52,7 +54,7 @@ async def main(a):
                   f"overspend this run ${sum(over.values()):,.2f}", flush=True)
 
     async with out:
-        await asyncio.gather(wins.consume_messages(on_win, asyncio.Event()), report())
+        await asyncio.gather(wins.consume_messages(on_win, None), report())
 
 
 if __name__ == "__main__":

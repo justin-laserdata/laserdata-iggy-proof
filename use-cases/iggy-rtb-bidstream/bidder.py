@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import BIDS, BUDGET, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, load, msg
 
@@ -23,13 +23,15 @@ async def main(a):
     me = f"bidder-{os.getpid()}"
     out = await client.producer(STREAM, BIDS, topic_partitions_count=16,
                                 mode=DirectProducerConfig(batch_length=256, linger_time=timedelta(microseconds=200)))
-    poll = dict(batch_length=1000, poll_interval=timedelta(microseconds=200))
+    wait = timedelta(seconds=1)
+    every_second = CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))
+    retry = dict(init_retries=60, init_retry_interval=timedelta(seconds=1))
     requests = await client.consumer_group("bidders", STREAM, REQUESTS, polling_strategy=PollingStrategy.Last(),
-                                           auto_commit=AutoCommit.Interval(timedelta(seconds=1)), **poll)
+                                           poll_options=PollOptions(count=1000, max_wait=wait, commit=every_second), **retry)
     imps = await client.consumer_group(f"{me}-imp", STREAM, IMPRESSIONS, polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
-                                       auto_commit=AutoCommit.Disabled(), **poll)
+                                       poll_options=PollOptions(count=1000, max_wait=wait), **retry)
     budget = await client.consumer_group(f"{me}-budget", STREAM, BUDGET, polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
-                                         auto_commit=AutoCommit.Disabled(), **poll)
+                                         poll_options=PollOptions(count=1000, max_wait=wait), **retry)
     seen = defaultdict(deque)   # (user, campaign) -> impression times
     paused = set()
 
@@ -62,9 +64,9 @@ async def main(a):
         await out.send_with_partitioning([SendMessage(bid)], Partitioning.messages_key(r["id"]))
 
     async with out:
-        await asyncio.gather(requests.consume_messages(on_request, asyncio.Event()),
-                             imps.consume_messages(on_imp, asyncio.Event()),
-                             budget.consume_messages(on_budget, asyncio.Event()))
+        await asyncio.gather(requests.consume_messages(on_request, None),
+                             imps.consume_messages(on_imp, None),
+                             budget.consume_messages(on_budget, None))
 
 
 if __name__ == "__main__":

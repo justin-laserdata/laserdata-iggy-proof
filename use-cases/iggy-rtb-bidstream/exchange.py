@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import BIDS, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, WINS, Window, load, msg
 
@@ -25,8 +25,9 @@ async def main(a):
     win_p = await client.producer(STREAM, WINS, topic_partitions_count=8, mode=fast)
     imp_p = await client.producer(STREAM, IMPRESSIONS, topic_partitions_count=16, mode=fast)
     bids = await client.consumer_group("exchange", STREAM, BIDS, polling_strategy=PollingStrategy.Next(),
-                                       batch_length=1000, auto_commit=AutoCommit.Interval(timedelta(seconds=1)),
-                                       poll_interval=timedelta(microseconds=200))
+                                       poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=1),
+                                                                commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))),
+                                       init_retries=60, init_retry_interval=timedelta(seconds=1))
     pending, rtt, stats = {}, Window(), defaultdict(int)
     shown = defaultdict(deque)   # (user, campaign) -> impression times in the last minute
 
@@ -77,7 +78,7 @@ async def main(a):
             print(f"{r['n']:>7,} auctions/s  round trip p50 {r['p50']:5.1f}ms  p99 {r['p99']:5.1f}ms  p99.9 {r['p999']:5.1f}ms  "
                   f"timeouts {stats['timeouts']}  no-bid {stats['no_bid']}  cap violations {stats['cap_violations']}", flush=True)
 
-    await asyncio.gather(send_requests(), bids.consume_messages(on_bid, asyncio.Event()), report())
+    await asyncio.gather(send_requests(), bids.consume_messages(on_bid, None), report())
 
 
 if __name__ == "__main__":

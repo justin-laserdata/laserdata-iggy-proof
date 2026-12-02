@@ -2,7 +2,7 @@
 
 Ad platforms run millions of auctions a second, and every auction leaves a trail of events: the bid, the win, the impression, the spend. This is how to move those events with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, so budgets stop and frequency caps hold before the next auction, and how to test it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** carry every bid, win and impression to pacing, frequency capping and billing fast enough that a campaign pauses at its budget and a user is not shown the same ad too often, at millions of events a second.
@@ -54,16 +54,18 @@ Iggy removes the first two by design. It is written in Rust, so there is no garb
 
 ## Build it: an exchange, bidders and a pacing service
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, an exchange sending 5,000 bid requests a second, two bidders and the pacing service, with 20 campaigns that each have a budget per minute and a cap of three impressions per user per minute.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, an exchange sending 5,000 bid requests a second, two bidders and the pacing service, with 20 campaigns that each have a budget per minute and a cap of three impressions per user per minute.
 
   
 ```
 git clone https://github.com/laserdata/iggy-rtb-bidstream
 cd iggy-rtb-bidstream
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python pacing.py &
+sleep 2
 python bidder.py &
+sleep 2
 python bidder.py &
 python exchange.py --rate 5000 --tmax 100
 ```
@@ -163,13 +165,13 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A bidding platform needs to know what happens on its busiest day. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A bidding platform needs to know what happens on its busiest day. Here is what Apache Iggy 0.10.0 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10.0 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
-| Retention and replay | Set message expiry per topic. A day of wins and impressions covers replays for billing disputes; S3 archiving keeps longer history. |
+| Retention and replay | Set message expiry per topic. A day of wins and impressions covers replays for billing disputes; the S3 sink connector copies messages to S3 for longer history. |
 | Security | TLS on TCP, QUIC, WebSocket and HTTP. Users, permissions and access tokens. Optional AES-256-GCM encryption of message payloads. |
 | Observability | Prometheus metrics from the server. The kit adds timeouts, overspend and cap violations from the business side. |
 | Clients | Official SDKs for Rust, Go, Java, C#, Python and Node.js, so producers and consumers keep their languages. |
@@ -182,17 +184,17 @@ A demo on a laptop answers whether the idea works. A bidding platform needs to k
 
 **Does Iggy speak OpenRTB or Protobuf?** Iggy stores bytes and does not enforce a schema. The repo uses JSON for readability; production systems usually send Protobuf or another compact encoding, which also lowers cost per event.
 
-**What about reporting and long-term logs?** Reporting reads the same topics through its own consumer group. For months of history, Iggy's connectors write to ClickHouse, Apache Iceberg or Delta Lake, and older segments can be archived to S3.
+**What about reporting and long-term logs?** Reporting reads the same topics through its own consumer group. For months of history, Iggy's connectors write to ClickHouse, Apache Iceberg, Delta Lake or S3.
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not when the consumer sets a wait. In 0.10.0 a consumer sets `max_wait` in its `PollOptions`, and the server holds the poll until a message arrives or the wait runs out, so a new message is answered at once without a busy loop. The consumers in the repo wait up to one second.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka gateway is still a foundation layer in 0.10.0. It handles Produce and Fetch only with its bridge turned on (`IGGY_KAFKA_BRIDGE_ENABLED=true`), which is off by default. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. A consumer can see a message again after a restart, so a production consumer should skip records by an id it has already processed. The repo does not do this. The 0.10.0 server keeps per-session retry protection for producers, but it has no deduplication by message ID.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
