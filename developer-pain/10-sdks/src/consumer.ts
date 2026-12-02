@@ -26,12 +26,21 @@ while (running) {
     partitionId: null, // the server picks this member's partition
     pollingStrategy: PollingStrategy.Next,
     count: 100,
-    autocommit: true,
+    autocommit: false, // store the offset only after the batch is handled
   });
 
   for (const m of batch.messages) {
     const typeHeader = m.userHeaders.find((h) => h.key.value === "event-type");
     handle(JSON.parse(m.payload.toString()) as OrderEvent, String(typeHeader?.value.value ?? "unknown"));
+  }
+  if (batch.count > 0) {
+    await client.offset.store({
+      streamId, topicId,
+      consumer: Consumer.Group(GROUP),
+      partitionId: batch.partitionId,
+      offset: batch.messages[batch.messages.length - 1].headers.offset,
+      context: batch.context,
+    });
   }
 
   if (batch.count === 0) await new Promise((r) => setTimeout(r, 250));

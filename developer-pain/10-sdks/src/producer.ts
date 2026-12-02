@@ -8,7 +8,7 @@ const steps: OrderEvent["type"][] = ["created", "paid", "shipped"];
 const customers = ["c-101", "c-102", "c-103"];
 
 for (let i = 1; i <= 30; i++) {
-  const customerId = customers[i % customers.length];
+  const customerId = customers[(Math.ceil(i / 3) - 1) % customers.length];
   const event: OrderEvent = {
     orderId: `o-${Math.ceil(i / 3)}-${customerId}`,
     customerId,

@@ -12,12 +12,12 @@ It shows the three things most services need on day one:
 - **A consumer group.** The server assigns partitions. Start a second consumer and the work is split between them.
 - **A clean shutdown.** On `SIGINT` or `SIGTERM` the consumer finishes its batch, leaves the group so its partitions move right away, and closes the connection.
 
-Uses the official Apache Iggy Node.js SDK, [`apache-iggy`](https://www.npmjs.com/package/apache-iggy) 0.10.0, against server 0.9.0.
+Uses the official Apache Iggy Node.js SDK, [`apache-iggy`](https://www.npmjs.com/package/apache-iggy) 0.11.0, against server 0.10.0.
 
 ## Run it
 
 ```bash
-docker compose up -d          # Apache Iggy 0.9.0 on localhost:8090
+docker compose up -d          # Apache Iggy 0.10.0 on localhost:8090
 npm install
 npm run build
 npm run consumer              # terminal 1
@@ -34,13 +34,13 @@ Set `IGGY_CONNECTION_STRING` to point somewhere else, for example
 | --- | --- |
 | `config.ts` | Names, the connection string, and `ensureTopology()`, which creates the stream and topic if they don't exist |
 | `producer.ts` | Sends 30 order events with `Partitioning.MessageKey(customerId)` and an `event-type` header |
-| `consumer.ts` | Joins the `billing` group, polls with `PollingStrategy.Next` and auto-commit, and leaves the group on shutdown |
+| `consumer.ts` | Joins the `billing` group, polls with `PollingStrategy.Next`, stores each batch's offset after handling it, and leaves the group on shutdown |
 
 ## Things to know
 
 - Delivery is at-least-once. A consumer that restarts can see a message again, so keep the handler idempotent.
 - `docker-compose.yml` adds `SYS_NICE`, an unconfined seccomp profile and unlimited `memlock`, because the server uses `io_uring`.
-- Status: type-checked with TypeScript 5.6 against `apache-iggy` 0.10.0. Not yet run end to end against a live server.
+- Status: type-checked with TypeScript 5.6 against `apache-iggy` 0.11.0. Run end to end against Apache Iggy 0.10.0.
 
 ## Running Apache Iggy in production
 
