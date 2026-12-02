@@ -6,7 +6,7 @@ is ready in seconds, which makes it a good fit for producer and consumer integra
 
 ## What's included
 
-- `testcontainers.community.iggy.IggyContainer` (image `apache/iggy:0.9.0` by default)
+- `testcontainers.community.iggy.IggyContainer` (image `apache/iggy:0.10.0` by default)
   - `get_connection_string()` returns a URI the official SDKs accept, e.g. `iggy+tcp://iggy:iggy@localhost:49153`
   - `get_tcp_host_and_port()` and `get_http_url()`
   - Waits on Iggy's unauthenticated `/ping` HTTP route before returning from `start()`
@@ -20,8 +20,7 @@ starts with `seccomp:unconfined`, `SYS_NICE` and an unlimited `memlock`, the sam
 own `docker-compose.yml`. Happy to make these opt-out if you prefer.
 
 The root user is created from `IGGY_ROOT_USERNAME` and `IGGY_ROOT_PASSWORD`, set from the
-constructor's `username` and `password` (default `iggy`/`iggy`). Without them the server generates a
-random root password on first start.
+constructor's `username` and `password` (default `iggy`/`iggy`). Without them the 0.10.0 server will not start.
 
 ## Checklist
 

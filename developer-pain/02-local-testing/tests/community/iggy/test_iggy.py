@@ -3,7 +3,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from apache_iggy import IggyClient, PollingStrategy, SendMessage
+from apache_iggy import IggyClient, PollingStrategy, PollOptions, SendMessage
 
 from testcontainers.community.iggy import IggyContainer
 
@@ -31,7 +31,8 @@ async def test_produce_and_consume():
 
         received, done = [], asyncio.Event()
         consumer = await client.consumer_group(
-            "test", stream, topic, polling_strategy=PollingStrategy.First(), poll_interval=timedelta(milliseconds=10)
+            "test", stream, topic, polling_strategy=PollingStrategy.First(),
+            poll_options=PollOptions(max_wait=timedelta(milliseconds=10))
         )
 
         async def on_message(message):

@@ -1,7 +1,7 @@
 import asyncio
 from datetime import timedelta
 
-from apache_iggy import IggyClient, PollingStrategy, SendMessage
+from apache_iggy import IggyClient, PollingStrategy, PollOptions, SendMessage
 
 from testcontainers.community.iggy import IggyContainer
 
@@ -18,7 +18,8 @@ async def basic_example():
 
         received, done = [], asyncio.Event()
         consumer = await client.consumer_group(
-            "billing", "orders", "created", polling_strategy=PollingStrategy.First(), poll_interval=timedelta(milliseconds=10)
+            "billing", "orders", "created", polling_strategy=PollingStrategy.First(),
+            poll_options=PollOptions(max_wait=timedelta(milliseconds=10))
         )
 
         async def on_message(message):

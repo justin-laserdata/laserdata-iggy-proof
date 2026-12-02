@@ -54,7 +54,7 @@ class IggyContainer(DockerContainer):
 
     def __init__(
         self,
-        image: str = "apache/iggy:0.9.0",
+        image: str = "apache/iggy:0.10.0",
         username: str = "iggy",
         password: str = "iggy",
         ready_timeout_secs: int = 60,
@@ -63,9 +63,12 @@ class IggyContainer(DockerContainer):
         super().__init__(image, **kwargs)
         self.username = username
         self.password = password
-        # Without these the server creates the root user with a random password.
+        # The server will not start without root credentials.
         self.with_env("IGGY_ROOT_USERNAME", username)
         self.with_env("IGGY_ROOT_PASSWORD", password)
+        self.with_env("IGGY_TCP_ADDRESS", f"0.0.0.0:{self.TCP_PORT}")
+        self.with_env("IGGY_HTTP_ADDRESS", f"0.0.0.0:{self.HTTP_PORT}")
+        self.with_env("IGGY_NODE_ADVERTISED_ADDRESS", "localhost")
         self._ready_timeout_secs = ready_timeout_secs
         self.with_exposed_ports(self.TCP_PORT, self.HTTP_PORT)
         self.with_kwargs(
