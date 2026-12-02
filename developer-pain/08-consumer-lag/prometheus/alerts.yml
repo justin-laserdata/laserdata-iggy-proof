@@ -12,7 +12,7 @@ groups:
       - alert: IggyConsumerGroupStalled
         # Messages are waiting but the committed offset has not moved for 10 minutes.
         expr: sum by (stream, topic, group) (iggy_consumer_group_lag) > 0
-          and sum by (stream, topic, group) (changes(iggy_consumer_group_committed_offset[10m])) == 0
+          unless sum by (stream, topic, group) (changes(iggy_consumer_group_committed_offset[10m])) > 0
         for: 10m
         labels: {severity: critical}
         annotations:

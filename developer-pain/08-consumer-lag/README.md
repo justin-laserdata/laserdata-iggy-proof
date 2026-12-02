@@ -54,7 +54,7 @@ count for a group that has never committed.
 
 - [x] Unit tests for the wire encoding and the lag rule (`pytest tests`)
 - [x] Dashboard JSON and alert rules parse
-- [ ] Run against a live Apache Iggy 0.9 server
+- [x] Run against a live Apache Iggy 0.10.0 server
 - [ ] Dashboard imported into Grafana and screenshotted
 
 ## License
