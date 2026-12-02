@@ -8,6 +8,16 @@ RULES = {"device_1m": 20, "ip_1m": 60, "card_1m": 8}   # block when a count in t
 DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
 
 
+async def ensure_topic(client, topic, **kw):
+    """Create the stream and topic if missing. features.py and scorer.py start together and can race to create them."""
+    for attempt in range(3):
+        try:
+            return await client.producer(STREAM, topic, topic_partitions_count=16, **kw)
+        except Exception:
+            if attempt == 2:
+                raise
+
+
 def msg(**d) -> bytes:
     d.setdefault("ns", time.time_ns())
     return json.dumps(d, separators=(",", ":")).encode()

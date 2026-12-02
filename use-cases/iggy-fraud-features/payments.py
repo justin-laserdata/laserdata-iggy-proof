@@ -21,6 +21,7 @@ async def main(a):
     p = await client.producer(STREAM, AUTHS, topic_partitions_count=a.partitions, topic_durability=Durability.REPLICATED,
                               mode=DirectProducerConfig(batch_length=256, linger_time=timedelta(microseconds=200)))
     t0, due, n = time.monotonic(), time.monotonic(), 0
+    attack_due = 0.0
     async with p:
         while True:
             t = time.monotonic() - t0
@@ -31,10 +32,12 @@ async def main(a):
                 batch.append(dict(id=f"a{n}", card=f"c{random.randrange(a.cards)}", device=f"d{random.randrange(a.cards)}",
                                   ip=f"ip{random.randrange(a.cards // 3)}", amount=round(random.lognormvariate(3.5, 1), 2)))
             if attack:
-                for _ in range(a.attack_rate // 1000 or 1):
+                attack_due += a.attack_rate / 1000
+                for _ in range(int(attack_due)):
                     n += 1
                     batch.append(dict(id=f"a{n}", card=f"stolen{random.randrange(10**6)}", device="d-attacker", ip="ip-attacker",
                                       amount=round(random.uniform(0.5, 2), 2), attack=True))
+                attack_due -= int(attack_due)
             for b in batch:
                 await p.send_with_partitioning([SendMessage(msg(**b))], Partitioning.messages_key(b["card"]))
             due += 0.001

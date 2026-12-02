@@ -11,20 +11,23 @@ import os
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import (AutoCommit, CommitPolicy, Durability, IggyClient, Partitioning, PollingStrategy, PollOptions,
+                         SendMessage)
 
-from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, load, msg
+from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, load, msg
 
 
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    poll = dict(batch_length=1000, poll_interval=timedelta(microseconds=100))
+    await ensure_topic(client, AUTHS, topic_durability=Durability.REPLICATED)
+    await ensure_topic(client, FEATURES)
     auths = await client.consumer_group("scoring", STREAM, AUTHS, polling_strategy=PollingStrategy.Last(),
-                                        auto_commit=AutoCommit.Interval(timedelta(seconds=1)), **poll)
+                                        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=5),
+                                                                 commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     feats = await client.consumer_group(f"scorer-feats-{os.getpid()}", STREAM, FEATURES,
                                         polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
-                                        auto_commit=AutoCommit.Disabled(), **poll)
+                                        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=5)))
     out = await client.producer(STREAM, DECISIONS, topic_partitions_count=16)
     cache, lat, stats = {}, Window(), {"attack_approved": 0, "attack_blocked": 0, "blocked": 0}
 
@@ -49,8 +52,8 @@ async def main(a):
                   f"{stats['attack_approved']}  blocked {stats['attack_blocked']}", flush=True)
 
     async with out:
-        await asyncio.gather(feats.consume_messages(on_feature, asyncio.Event()),
-                             auths.consume_messages(on_auth, asyncio.Event()), report())
+        await asyncio.gather(feats.consume_messages(on_feature, None),
+                             auths.consume_messages(on_auth, None), report())
 
 
 if __name__ == "__main__":

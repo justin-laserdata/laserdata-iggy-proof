@@ -8,7 +8,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
 from common import AUTHS, DEFAULT_URL, STREAM, load
 
@@ -18,7 +18,7 @@ async def main(a):
     await client.connect()
     replay = await client.consumer_group(f"backtest-{os.getpid()}", STREAM, AUTHS,
                                          polling_strategy=PollingStrategy.Timestamp(int((time.time() - a.minutes * 60) * 1e6)),
-                                         batch_length=10000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(milliseconds=1))
+                                         poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=500)))
     seen, idle, stop, t0 = defaultdict(deque), [time.monotonic()], asyncio.Event(), time.monotonic()
     res = {th: {"blocked": 0, "attack_caught": 0, "attack_total": 0, "good_blocked": 0} for th in a.device_thresholds}
     n = 0

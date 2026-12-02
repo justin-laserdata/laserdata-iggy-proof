@@ -2,7 +2,7 @@
 
 Payment companies score every authorization against features like how many times this card, device or IP was used in the last minute. This is how to keep those features current with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why an attack in progress is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** count every authorization into velocity features within a few milliseconds, so the next payment from the same card, device or IP is scored on numbers that include the one before it.
@@ -54,14 +54,14 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: payments, features, a scorer and a backtest
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, a stream of 2,000 authorizations a second, the feature builder and the scorer.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, a stream of 2,000 authorizations a second, the feature builder and the scorer.
 
   
 ```
 git clone https://github.com/laserdata/iggy-fraud-features
 cd iggy-fraud-features
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python features.py &
 python scorer.py &
 python payments.py --tps 2000
@@ -162,9 +162,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A payment company needs to know what happens on its busiest day and under audit. Here is what Apache Iggy 0.9 provides today, what LaserData adds, and what is still missing for regulated buyers.
+A demo on a laptop answers whether the idea works. A payment company needs to know what happens on its busiest day and under audit. Here is what Apache Iggy 0.10 provides today, what LaserData adds, and what is still missing for regulated buyers.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -185,14 +185,14 @@ A demo on a laptop answers whether the idea works. A payment company needs to kn
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not in Iggy 0.10.0. A consumer can ask the server to hold a poll until a message arrives (`max_wait` in the poll options, up to the server's `deferred_poll_max_wait`, 30 seconds by default), so a reader is answered when a message lands instead of polling an empty topic in a loop.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Through Iggy's Kafka gateway, released with Iggy 0.10.0 as `apache/iggy-kafka-gateway:0.2.0`. With `IGGY_KAFKA_BRIDGE_ENABLED=true` it serves Kafka Produce and Fetch requests from Iggy. With the bridge off, the default, those requests get stub answers. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Each authorization in the repo carries an id, which a consumer can use to skip one it has already seen; the kit's consumers do not do this yet. The server does not deduplicate by message ID, so a send that the application repeats is stored twice.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
-Ledgers and payment switches that need transactions and exactly-once delivery should stay on systems built for that until Iggy's Kafka-compatible gateway and its transaction support arrive. The model itself and long-term audit storage live outside the log. Iggy's place is the feature path: every authorization counted before the next one is scored.
+Ledgers and payment switches that need transactions and exactly-once delivery should stay on systems built for that. Iggy's Kafka gateway does not support transactions, and they are not planned. The model itself and long-term audit storage live outside the log. Iggy's place is the feature path: every authorization counted before the next one is scored.
