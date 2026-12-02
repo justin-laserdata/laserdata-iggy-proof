@@ -2,12 +2,15 @@
 name = "iggy-effectively-once"
 version = "0.1.0"
 description = "Effectively-once processing with Apache Iggy: idempotent consumer and outbox, from LaserData"
-requires-python = ">=3.10"
-dependencies = ["apache-iggy>=0.9"]
+requires-python = ">=3.11"
+dependencies = ["apache-iggy==0.10.0"]
 
 [project.optional-dependencies]
 test = ["pytest", "testcontainers>=4.15"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-markers = ["integration: needs Docker or IGGY_URL"]
+markers = ["integration: needs IGGY_URL"]
+
+[tool.setuptools]
+py-modules = ["ledger", "producer", "consumer", "outbox"]

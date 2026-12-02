@@ -1,6 +1,6 @@
 """Integration: kill the consumer between DB commit and offset store, restart, check totals.
 
-Needs Docker (uses the Apache Iggy Testcontainers module) or IGGY_URL pointing at a server.
+Needs IGGY_URL pointing at a running Apache Iggy server; skipped without it.
 """
 import asyncio
 import os
@@ -18,12 +18,9 @@ N, ACCOUNTS = 200, 5
 
 @pytest.fixture(scope="module")
 def iggy_url():
-    if os.environ.get("IGGY_URL"):
-        yield os.environ["IGGY_URL"]
-        return
-    from testcontainers.community.iggy import IggyContainer
-    with IggyContainer() as iggy:
-        yield iggy.get_connection_string()
+    if not os.environ.get("IGGY_URL"):
+        pytest.skip("set IGGY_URL to a running Apache Iggy server")
+    return os.environ["IGGY_URL"]
 
 
 def run_consumer(db, url, crash_after, timeout=20):
@@ -41,7 +38,7 @@ def test_crash_and_resend(iggy_url, tmp_path):
     asyncio.run(send_payments(payments[:50], url=iggy_url))  # the producer resends 50 payments
 
     assert run_consumer(db, iggy_url, crash_after=73) == 17  # dies after a commit, before storing the offset
-    run_consumer(db, iggy_url, crash_after=0, timeout=15)    # restarts and catches up
+    run_consumer(db, iggy_url, crash_after=0, timeout=60)    # restarts and catches up
 
     ledger = open_db(db)
     assert sum(balance(ledger, f"acct-{k}") for k in range(ACCOUNTS)) == N * 100

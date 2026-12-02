@@ -37,7 +37,9 @@ producer ──(id = uuid5(payment_id))──▶ Apache Iggy ──▶ consumer
 ```bash
 pip install -e ".[test]"
 docker run -d -p 8090:8090 --cap-add SYS_NICE --security-opt seccomp=unconfined \
-  --ulimit memlock=-1:-1 -e IGGY_ROOT_USERNAME=iggy -e IGGY_ROOT_PASSWORD=iggy apache/iggy:0.9.0
+  --ulimit memlock=-1:-1 -e IGGY_ROOT_USERNAME=iggy -e IGGY_ROOT_PASSWORD=iggy \
+  -e IGGY_TCP_ADDRESS=0.0.0.0:8090 -e IGGY_HTTP_ADDRESS=0.0.0.0:3000 \
+  -e IGGY_NODE_ADVERTISED_ADDRESS=localhost apache/iggy:0.10.0
 python producer.py 100
 python consumer.py ledger.db
 ```
@@ -47,14 +49,14 @@ python consumer.py ledger.db
 | Test | What it shows | Needs |
 |---|---|---|
 | `tests/test_ledger.py` | 500 payments delivered 800 times in random order give exact totals; a failed transaction records nothing | nothing |
-| `tests/test_crash.py` | consumer killed after a commit but before storing its offset, plus 50 producer resends: totals still exact | Docker or `IGGY_URL` |
+| `tests/test_crash.py` | consumer killed after a commit but before storing its offset, plus 50 producer resends: totals still exact | `IGGY_URL` |
 
 ```bash
 pytest -m "not integration"   # unit tests
 pytest -m integration         # crash test against a real server
 ```
 
-- [x] Unit tests pass (`pytest -m "not integration"`, Python 3.12, apache-iggy 0.9.0)
+- [x] Unit tests pass (`pytest -m "not integration"`, Python 3.12, apache-iggy 0.10.0)
 - [ ] Crash test run against a live Apache Iggy server
 
 ## What Apache Iggy guarantees, briefly
@@ -63,7 +65,7 @@ pytest -m integration         # crash test against a real server
   quorum (`persisted` topics). Order is kept within a partition.
 - SDK retries over TCP are protected by the server within a client session. An application resend
   is a new request and creates a new copy, which is why the message id matters.
-- With `AutoCommit.Disabled()` and `store_offset()` after processing, every message is delivered at
+- With the default manual commit policy and `store_offset()` after processing, every message is delivered at
   least once. Storing before processing gives at most once.
 
 Full details: LaserData's guide *Delivery guarantees in Apache Iggy*.

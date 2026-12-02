@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy
 
 from ledger import apply_payment, open_db
 
@@ -24,8 +24,7 @@ async def run(db_path, url=URL, stream="payments", topic="events", stop=None):
     consumer = await client.consumer_group(
         "ledger", stream, topic,
         polling_strategy=PollingStrategy.Next(),
-        auto_commit=AutoCommit.Disabled(),  # we store the offset ourselves, after the DB commit
-    )
+    )  # the default commit policy is manual: we store the offset ourselves, after the DB commit
     applied = 0
     stop = stop or asyncio.Event()
     while not stop.is_set():
