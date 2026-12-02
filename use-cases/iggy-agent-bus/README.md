@@ -2,7 +2,7 @@
 
 Voice and chat agents pass transcripts, tool calls and decisions between services many times per turn, and a person is waiting on the other end. This is how to connect those services with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why the 800 ms turn is the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** carry every utterance, tool call and answer between the parts of an agent fast enough that the caller never notices the plumbing, while keeping a complete, replayable record of every call.
@@ -54,15 +54,16 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: callers, an agent and tool workers
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0 and runs 500 simulated calls of 20 turns each, an agent with 150 ms of simulated model time per step, and tool workers with 40 ms of simulated API time.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0 and runs 500 simulated calls of 20 turns each, an agent with 150 ms of simulated model time per step, and tool workers with 40 ms of simulated API time.
 
   
 ```
 git clone https://github.com/laserdata/iggy-agent-bus
 cd iggy-agent-bus
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python tools.py &
+sleep 2
 python agent.py --llm-ms 150 &
 python caller.py --calls 500
 ```
@@ -167,9 +168,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A contact center needs to know what happens when an agent host dies mid-call. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A contact center needs to know what happens when an agent host dies mid-call. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -190,14 +191,14 @@ A demo on a laptop answers whether the idea works. A contact center needs to kno
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** Not with Iggy 0.10.0, which can hold a poll on the server until data arrives. The consumers in the repo ask the server to wait up to 100 ms for a message and answer as soon as one arrives, so there is no client-side poll interval and no busy loop. The benchmark reports client CPU next to latency.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Partly. Iggy 0.10.0 includes a Kafka gateway that accepts Produce and Fetch requests when its bridge to Iggy is turned on (`IGGY_KAFKA_BRIDGE_ENABLED=true`). With the bridge off, the default, it answers them as stubs. It does not support transactions. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Every event in the repo carries its call and turn, and the caller ignores a reply for a turn it has already heard. The Iggy server also recognises a producer's retried send within its session and does not store it twice. It does not deduplicate by message ID.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
-Model inference itself, speech-to-text and text-to-speech run outside the bus. Large training datasets and long-term call archives are cheaper on object storage, written there by Iggy's connectors. Pipelines that depend on Kafka Connect or Kafka transactions should wait for Iggy's Kafka-compatible gateway. Iggy's place is the live path between an agent's parts, and the record of it.
+Model inference itself, speech-to-text and text-to-speech run outside the bus. Large training datasets and long-term call archives are cheaper on object storage, written there by Iggy's connectors. Pipelines that depend on Kafka Connect should wait for Iggy's Kafka-compatible gateway, and pipelines that depend on Kafka transactions should stay on Kafka: the gateway does not support transactions and they are not planned. Iggy's place is the live path between an agent's parts, and the record of it.

@@ -9,7 +9,7 @@ import random
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, SESSION, STREAM, Window, bus, load, msg
 
@@ -20,9 +20,10 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await bus(client)
-    replies = await client.consumer_group("callers", STREAM, SESSION, polling_strategy=PollingStrategy.Last(), batch_length=1000,
-                                          auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(microseconds=200))
-    waiting, turn, overhead, seen = {}, Window(), Window(), set()
+    replies = await client.consumer_group("callers", STREAM, SESSION, polling_strategy=PollingStrategy.Last(),
+                                          poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=100),
+                                                                   commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
+    waiting, turn, overhead = {}, Window(), Window()
 
     async def say(call, n):
         waiting[(call, n)] = time.time_ns()
@@ -31,12 +32,10 @@ async def main(a):
 
     async def on_event(m):
         e = load(m.payload())
-        if e["t"] != "agent_said" or (e["call"], e["turn"]) in seen:
-            return                                        # only replies; skip a reply redelivered after a restart
-        seen.add((e["call"], e["turn"]))
-        start = waiting.pop((e["call"], e["turn"]), None)
-        if start is None:
-            return
+        start = waiting.get((e["call"], e["turn"])) if e["t"] == "agent_said" else None
+        if start is None or e["ns"] < start:
+            return                                        # only replies to this run's turns, each heard once
+        del waiting[(e["call"], e["turn"])]
         ms = (time.time_ns() - start) / 1e6
         turn.add(ms)
         overhead.add(ms - e["work_ms"])
@@ -57,8 +56,8 @@ async def main(a):
             print(f"{t['n']:>5} turns/s  turn p50 {t['p50']:6.0f}ms  p99 {t['p99']:6.0f}ms  |  orchestration overhead "
                   f"p50 {o['p50']:5.1f}ms  p99 {o['p99']:5.1f}ms  {ok} (<{a.budget_ms}ms)", flush=True)
 
-    async with out:
-        await asyncio.gather(replies.consume_messages(on_event, asyncio.Event()), start_calls(), report())
+    async with out, replies:
+        await asyncio.gather(replies.consume_messages(on_event, None), start_calls(), report())
 
 
 if __name__ == "__main__":

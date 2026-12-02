@@ -12,7 +12,7 @@ import random
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, SESSION, STREAM, bus, load, msg
 
@@ -21,8 +21,9 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await bus(client)
-    events = await client.consumer_group("agents", STREAM, SESSION, polling_strategy=PollingStrategy.Last(), batch_length=1000,
-                                         auto_commit=AutoCommit.Interval(timedelta(milliseconds=500)), poll_interval=timedelta(microseconds=200))
+    events = await client.consumer_group("agents", STREAM, SESSION, polling_strategy=PollingStrategy.Last(),
+                                         poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=100),
+                                                                  commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(milliseconds=500)))))
     started = {}   # (call, turn) -> model ms spent so far
 
     async def emit(e):
@@ -35,17 +36,17 @@ async def main(a):
             await asyncio.sleep(llm / 1000)                       # model decides to call a tool
             started[key] = llm
             await emit({"call": e["call"], "turn": e["turn"], "t": "tool_call", "tool": "lookup_order"})
-        elif e["t"] == "tool_result" and key in started:
+        elif e["t"] == "tool_result" and (spent := started.pop(key, None)) is not None:
             llm = random.uniform(0.6, 1.4) * a.llm_ms
             await asyncio.sleep(llm / 1000)                       # model writes the answer
-            work = started.pop(key) + llm + e["tool_ms"]
+            work = spent + llm + e["tool_ms"]
             await emit({"call": e["call"], "turn": e["turn"], "t": "agent_said", "text": "Your order arrives tomorrow.", "work_ms": work})
 
     async def on_event(m):
         asyncio.ensure_future(handle(load(m.payload())))   # model and tool time must not block other calls
 
-    async with out:
-        await events.consume_messages(on_event, asyncio.Event())
+    async with out, events:
+        await events.consume_messages(on_event, None)
 
 
 if __name__ == "__main__":

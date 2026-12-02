@@ -7,7 +7,7 @@ import os
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
 from common import DEFAULT_URL, SESSION, STREAM, load
 
@@ -17,7 +17,7 @@ async def main(a):
     await client.connect()
     replay = await client.consumer_group(f"audit-{os.getpid()}", STREAM, SESSION,
                                          polling_strategy=PollingStrategy.Timestamp(int((time.time() - a.since) * 1e6)),
-                                         batch_length=5000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(milliseconds=1))
+                                         poll_options=PollOptions(count=5000, max_wait=timedelta(milliseconds=100)))
     first, stop, idle = None, asyncio.Event(), [time.monotonic()]
 
     async def on_event(m):

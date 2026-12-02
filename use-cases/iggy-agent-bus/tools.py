@@ -8,7 +8,7 @@ import asyncio
 import random
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, SESSION, STREAM, bus, load, msg
 
@@ -17,8 +17,9 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await bus(client)
-    calls = await client.consumer_group("tools", STREAM, SESSION, polling_strategy=PollingStrategy.Last(), batch_length=1000,
-                                        auto_commit=AutoCommit.Interval(timedelta(milliseconds=500)), poll_interval=timedelta(microseconds=200))
+    calls = await client.consumer_group("tools", STREAM, SESSION, polling_strategy=PollingStrategy.Last(),
+                                        poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=100),
+                                                                 commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(milliseconds=500)))))
 
     async def handle(e):
         if e["t"] != "tool_call":
@@ -31,8 +32,8 @@ async def main(a):
     async def on_event(m):
         asyncio.ensure_future(handle(load(m.payload())))   # model and tool time must not block other calls
 
-    async with out:
-        await calls.consume_messages(on_event, asyncio.Event())
+    async with out, calls:
+        await calls.consume_messages(on_event, None)
 
 
 if __name__ == "__main__":
