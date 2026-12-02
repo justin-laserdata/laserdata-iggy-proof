@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, DirectProducerConfig, Durability, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, DirectProducerConfig, Durability, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage, TopicOptions
 
 from common import DEFAULT_URL, ORDERS, STATUS, STOCK, STREAM, load, msg
 
@@ -20,11 +20,13 @@ from common import DEFAULT_URL, ORDERS, STATUS, STOCK, STREAM, load, msg
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    cfg = DirectProducerConfig(batch_length=500, linger_time=timedelta(microseconds=500))
+    cfg = DirectProducerConfig(batch_length=500)
     stock_p = await client.producer(STREAM, STOCK, topic_partitions_count=a.partitions, mode=cfg, topic_durability=Durability.REPLICATED)
     status_p = await client.producer(STREAM, STATUS, topic_partitions_count=8, mode=cfg, topic_durability=Durability.REPLICATED)
-    orders = await client.consumer_group("store-ops", STREAM, ORDERS, polling_strategy=PollingStrategy.Next(), batch_length=1000,
-                                         auto_commit=AutoCommit.Interval(timedelta(seconds=1)), poll_interval=timedelta(microseconds=500))
+    if await client.get_topic(STREAM, ORDERS) is None:
+        await client.create_topic(STREAM, ORDERS, TopicOptions(partitions_count=8))
+    orders = await client.consumer_group("store-ops", STREAM, ORDERS, polling_strategy=PollingStrategy.Next(),
+                                         poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=5), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     keys = [f"S{s:03d}:K{k:04d}" for s in range(a.stores) for k in range(a.skus)]
     level = {k: random.randint(0, 8) for k in keys}
     price = {k: round(random.uniform(1, 40), 2) for k in keys}
@@ -75,7 +77,7 @@ async def main(a):
             print(f"orders accepted {stats['accepted']:,}  rejected as sold out {stats['rejected']:,}  "
                   f"stale-availability rate {rate:.3f}%", flush=True)
 
-    await asyncio.gather(churn(), orders.consume_messages(on_order, asyncio.Event()), report())
+    await asyncio.gather(churn(), orders.consume_messages(on_order, None), report())
 
 
 if __name__ == "__main__":

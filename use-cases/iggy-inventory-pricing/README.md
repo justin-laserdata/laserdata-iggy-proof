@@ -2,7 +2,7 @@
 
 Retailers, marketplaces and quick-commerce apps change stock and prices thousands of times a second, and search, product pages and carts all have to reflect it. This is how to move those changes with LaserData on Apache Iggy, the open-source streaming engine LaserData builds, why the first minutes of a sale are the real test, and how to try it yourself.
 
-> Status: draft. Code targets the `apache-iggy` 0.9.0 Python SDK and the `apache/iggy:0.9.0` image. Benchmark runs are pending; no results are published yet.
+> Status: draft. Code targets the `apache-iggy` 0.10.0 Python SDK and the `apache/iggy:0.10.0` image. Benchmark runs are pending; no results are published yet.
 
 **In short**
 - **The job:** carry every stock and price change from stores and warehouses to search, product pages and carts fast enough that shoppers are not shown items that just sold out, including in the minutes after a sale starts.
@@ -54,14 +54,14 @@ Iggy removes the first two by design: written in Rust with no garbage collector,
 
 ## Build it: stores, a storefront and shoppers
 
-The repo needs Docker and Python 3.10 or later. It starts Iggy 0.9.0, simulates 100 stores with 2,000 items each changing 5,000 times a second, and runs a storefront whose shoppers order 200 items a second from what it shows as in stock.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0, simulates 100 stores with 2,000 items each changing 5,000 times a second, and runs a storefront whose shoppers order 200 items a second from what it shows as in stock.
 
   
 ```
 git clone https://github.com/laserdata/iggy-inventory-pricing
 cd iggy-inventory-pricing
-docker compose up -d                 # Apache Iggy 0.9.0 on :8090
-pip install -r requirements.txt      # apache-iggy 0.9.0
+docker compose up -d                 # Apache Iggy 0.10.0 on :8090
+pip install -r requirements.txt      # apache-iggy 0.10.0
 python store_ops.py --rate 5000 &
 python storefront.py --name search
 ```
@@ -161,9 +161,9 @@ Iggy is driven by its own `iggy-bench` tool and Kafka by the OpenMessaging Bench
 
 ## Running it in production
 
-A demo on a laptop answers whether the idea works. A retailer needs to know what happens on Black Friday. Here is what Apache Iggy 0.9 provides today, and what LaserData adds when you would rather not run it yourself.
+A demo on a laptop answers whether the idea works. A retailer needs to know what happens on Black Friday. Here is what Apache Iggy 0.10 provides today, and what LaserData adds when you would rather not run it yourself.
 
-| Area | Apache Iggy 0.9 today |
+| Area | Apache Iggy 0.10 today |
 |---|---|
 | Replication | Clusters use Viewstamped Replication. Three nodes tolerate one failure, five tolerate two. Every SDK follows the leader and fails over on its own. |
 | Durability per topic | `replicated` acknowledges once a quorum holds the write, like Kafka's `acks=all`. `persisted` also waits for stable storage. |
@@ -184,14 +184,14 @@ A demo on a laptop answers whether the idea works. A retailer needs to know what
 
 **Is "replicated" the same guarantee as Kafka's acks=all?** Close to it. Both acknowledge a write once a majority of replicas hold it, and neither forces an fsync per message by default. That is why the main benchmark compares them directly. For teams that require data on disk before the ack, the benchmark adds a persisted run.
 
-**Iggy consumers poll. Doesn't polling add latency?** Yes, up to the poll interval. The consumers in the repo poll every 100 µs to 1 ms, which keeps the added delay small but costs client CPU. The benchmark reports client CPU next to latency. Deferred polling, where the server holds a poll until data arrives, is on the Iggy roadmap.
+**Iggy consumers poll. Doesn't polling add latency?** No. Since 0.10.0 the server holds a poll until data arrives (deferred polling), so a consumer gets a change as soon as it lands without spinning. The consumers in the repo ask the server to wait up to 5 seconds per poll, the Python SDK's default.
 
-**Can I keep my Kafka producers?** Not directly yet. Iggy's Kafka-compatible gateway is in progress and does not accept produce or fetch requests in 0.9. To trial it beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
+**Can I keep my Kafka producers?** Yes, through Iggy's Kafka-compatible gateway (`apache/iggy-kafka-gateway` 0.2.0, part of the 0.10.0 release source). With `IGGY_KAFKA_BRIDGE_ENABLED=true` it stores Produce requests in Iggy and serves Fetch from it. It does not support Kafka transactions. To trial Iggy beside an existing pipeline, the repo includes `kafka_bridge.py`, a Kafka consumer group that copies a topic into Iggy without touching the Kafka side.
 
-**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy can also deduplicate on the server by message ID.
+**Is there exactly-once delivery?** No. Delivery is at-least-once. Every message in the repo carries a sequence number, so consumers skip anything they have already seen. Iggy 0.10.0 does not deduplicate by message ID; the server only makes sure a client's retried send is not written twice.
 
-**Is 0.9 mature enough for production?** Clustering shipped in September 2026, and 0.9 changed the wire protocol and on-disk format. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
+**Is 0.10 mature enough for production?** Clustering shipped in 0.9.0 in September 2026, and 0.10.0 followed in November. Iggy's own team says Kafka's replication has a decade more production behind it. That is why the adoption path starts with a shadow run beside your existing system. Decide on evidence from your own peaks, not from this post.
 
 ## Where it does not fit
 
-The order and stock database itself stays where it is; the stream carries its changes. Years of change history for forecasting are cheaper on object storage, written there by Iggy's connectors. Pipelines that depend on Kafka Connect or Kafka transactions should wait for Iggy's Kafka-compatible gateway. Iggy's place is the live path from stockroom to storefront.
+The order and stock database itself stays where it is; the stream carries its changes. Years of change history for forecasting are cheaper on object storage, written there by Iggy's connectors. Pipelines that depend on Kafka transactions do not fit: Iggy's Kafka-compatible gateway does not support them, and they are not planned. Iggy's place is the live path from stockroom to storefront.

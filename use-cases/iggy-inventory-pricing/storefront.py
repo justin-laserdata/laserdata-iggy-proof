@@ -12,7 +12,7 @@ import random
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, IggyClient, Partitioning, PollingStrategy, SendMessage
+from apache_iggy import IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
 from common import DEFAULT_URL, ORDERS, STOCK, STREAM, Window, load, msg
 
@@ -21,7 +21,7 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     view = await client.consumer_group(f"{a.name}-{os.getpid()}", STREAM, STOCK, polling_strategy=PollingStrategy.First(),
-                                       batch_length=5000, auto_commit=AutoCommit.Disabled(), poll_interval=timedelta(microseconds=500))
+                                       poll_options=PollOptions(count=5000, max_wait=timedelta(seconds=5)))
     orders = await client.producer(STREAM, ORDERS, topic_partitions_count=8)
     seq, in_stock, lat = {}, set(), Window()
 
@@ -52,7 +52,7 @@ async def main(a):
             print(f"[{a.name}] {r['n']:>7,} changes/s  change-to-storefront p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  "
                   f"p99.9 {r['p999']:6.1f}ms  in stock {len(in_stock):,}  {ok} (<{a.budget_ms}ms)", flush=True)
 
-    await asyncio.gather(view.consume_messages(on_change, asyncio.Event()), shop(), report())
+    await asyncio.gather(view.consume_messages(on_change, None), shop(), report())
 
 
 if __name__ == "__main__":
