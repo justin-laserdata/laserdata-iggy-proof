@@ -2,7 +2,7 @@
 import asyncio
 from datetime import timedelta
 
-from apache_iggy import IggyClient, PollingStrategy
+from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
 from .codec import SCHEMA_ID_HEADER, as_dict, decode, load_schema
 from .registry import Registry
@@ -18,7 +18,7 @@ async def main() -> None:
     consumer = await client.consumer_group(
         "analytics", "shop", "orders",
         polling_strategy=PollingStrategy.First(),
-        poll_interval=timedelta(milliseconds=100),
+        poll_options=PollOptions(max_wait=timedelta(seconds=1)),
     )
 
     async def on_message(message) -> None:

@@ -31,7 +31,7 @@ class Registry:
                 "firstVersion": {"content": {"content": schema, "contentType": "application/json"}},
             },
         )
-        if r.status_code == 409:
+        if r.status_code in (400, 409) and "RuleViolationException" in r.text:
             raise CompatibilityError(r.json().get("detail", r.text))
         r.raise_for_status()
         return r.json()["version"]["globalId"]

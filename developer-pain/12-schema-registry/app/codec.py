@@ -3,7 +3,7 @@ import io
 import json
 from pathlib import Path
 
-from apache_iggy import SendMessage
+from apache_iggy import HeaderValue, SendMessage
 from fastavro import parse_schema, schemaless_reader, schemaless_writer
 
 SCHEMA_ID_HEADER = "schema-id"
@@ -21,7 +21,7 @@ def encode(record: dict, schema: dict, schema_id: int) -> SendMessage:
     # The payload stays pure Avro. The header tells any reader how to decode it.
     return SendMessage(
         buf.getvalue(),
-        user_headers={SCHEMA_ID_HEADER: schema_id, CONTENT_TYPE_HEADER: "avro/binary"},
+        user_headers={SCHEMA_ID_HEADER: HeaderValue.UnsignedInt64(schema_id), CONTENT_TYPE_HEADER: "avro/binary"},
     )
 
 

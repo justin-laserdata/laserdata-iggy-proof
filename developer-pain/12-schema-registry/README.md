@@ -21,11 +21,12 @@ consumer ◀── message ── Apache Iggy;  consumer ──GET /ids/globalId
 ## Run it
 
 ```bash
-docker compose up -d                       # Apache Iggy 0.9.0 and Apicurio Registry 3.3.3
+docker compose up -d                       # Apache Iggy 0.10.0 and Apicurio Registry 3.3.3
+# The venv needs Python 3.11 or later, which apache-iggy 0.10.0 requires
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-python -m app.consumer                     # terminal 1
-python -m app.producer v1                  # terminal 2: events written with schema v1
+python -m app.producer v1                  # events written with schema v1
+python -m app.consumer                     # terminal 2
 python -m app.producer v2                  # events written with schema v2
 python -m app.evolve                       # v2 accepted, breaking v3 refused
 ```
@@ -52,9 +53,9 @@ The consumer is written against `order_v2.avsc`. Events written with v1 decode f
 
 ## Status
 
-Pinned: `apache-iggy` 0.9.0, `fastavro` 1.13.1, `httpx` 0.28.1, `apicurio/apicurio-registry:3.3.3`.
+Pinned: `apache-iggy` 0.10.0, `fastavro` 1.13.1, `httpx` 0.28.1, `apicurio/apicurio-registry:3.3.3`.
 The Avro encode and decode path, including reading v1 data as v2, is tested locally.
-The registry calls follow Apicurio's 3.3.3 OpenAPI spec. Not yet run end to end against live containers.
+The registry calls follow Apicurio's 3.3.3 OpenAPI spec.
 
 ## Running Apache Iggy in production
 
