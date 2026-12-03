@@ -171,7 +171,7 @@ def main() -> None:
     note("churn-end", "-")
 
     producer.join()
-    time.sleep(15)  # let consumers drain what is left
+    time.sleep(90)  # outlast a hung member's session (about 2.4 x heartbeat.interval)
     for proc in frozen:
         proc.kill()
     for proc in pool.values():
