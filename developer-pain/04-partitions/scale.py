@@ -23,7 +23,8 @@ async def stats(c):
 
 async def until_writable(pool, stream, new, timeout):
     """Send one message to each new partition until all accept it. 0.10.0 sets new partitions
-    up in the background and refuses writes to them as transient until it has."""
+    up in the background and refuses writes to them as transient until it has. A send whose
+    outcome the client could not learn is retried too; a duplicate probe message does no harm."""
     pending = [(name, part) for name, n in new for part in range(n)]
     deadline = time.perf_counter() + timeout
     while pending:
@@ -33,7 +34,7 @@ async def until_writable(pool, stream, new, timeout):
                 try:
                     await c.send_messages(stream, name, Partitioning.partition_id(part), [SendMessage(b"x" * 64)])
                 except Exception as e:
-                    if "transiently" not in str(e):
+                    if "transiently" not in str(e) and "unknown outcome" not in str(e):
                         raise
                     refused.append((name, part))
             return refused
