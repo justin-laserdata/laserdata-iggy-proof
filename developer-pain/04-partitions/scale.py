@@ -21,21 +21,25 @@ async def stats(c):
     return round(s.memory_usage / 2**20, 1), round(s.cpu_usage, 1), s.partitions_count
 
 
-async def until_writable(c, stream, new, timeout):
+async def until_writable(pool, stream, new, timeout):
     """Send one message to each new partition until all accept it. 0.10.0 sets new partitions
     up in the background and refuses writes to them as transient until it has."""
     pending = [(name, part) for name, n in new for part in range(n)]
     deadline = time.perf_counter() + timeout
     while pending:
-        refused = []
-        for name, part in pending:
-            try:
-                await c.send_messages(stream, name, Partitioning.partition_id(part), [SendMessage(b"x" * 64)])
-            except Exception as e:
-                if "transiently" not in str(e):
-                    raise
-                refused.append((name, part))
-        pending = refused
+        async def probe(c, chunk):
+            refused = []
+            for name, part in chunk:
+                try:
+                    await c.send_messages(stream, name, Partitioning.partition_id(part), [SendMessage(b"x" * 64)])
+                except Exception as e:
+                    if "transiently" not in str(e):
+                        raise
+                    refused.append((name, part))
+            return refused
+        chunks = [pending[i::len(pool)] for i in range(len(pool))]
+        results = await asyncio.gather(*(probe(c, chunk) for c, chunk in zip(pool, chunks)))
+        pending = [p for r in results for p in r]
         if pending:
             if time.perf_counter() > deadline:
                 raise TimeoutError(f"{len(pending)} partitions still refuse writes after {timeout} s")
@@ -50,11 +54,14 @@ async def main():
     p.add_argument("--segment-mib", type=int, default=16, help="segment size for test topics")
     p.add_argument("--sends", type=int, default=5000, help="messages sent per step for the latency sample")
     p.add_argument("--ready-timeout", type=int, default=900, help="seconds to wait for new partitions to accept writes")
+    p.add_argument("--connections", type=int, default=32, help="connections used to check new partitions in parallel")
     p.add_argument("--out", default="partitions.csv")
     args = p.parse_args()
 
     c = IggyClient.from_connection_string(args.url)
     await c.connect()
+    pool = [IggyClient.from_connection_string(args.url) for _ in range(args.connections)]
+    await asyncio.gather(*(p.connect() for p in pool))
     stream = f"scale-{uuid.uuid4().hex[:6]}"
     await c.create_stream(stream)
     topics, have = [], 0
@@ -73,7 +80,7 @@ async def main():
                 topics.append((name, n))
                 have += n
             create_s = time.perf_counter() - t0
-            await until_writable(c, stream, topics[first:], args.ready_timeout)
+            await until_writable(pool, stream, topics[first:], args.ready_timeout)
             ready_s = time.perf_counter() - t0
             await asyncio.sleep(30)                      # let the server settle
             idle_rss, idle_cpu, server_parts = await stats(c)
