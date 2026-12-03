@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from datetime import timedelta
 
 from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
@@ -32,7 +33,7 @@ async def main(a):
     async with producer:
         while a.seconds == 0 or time.monotonic() - t0 < a.seconds:
             batch = {}
-            for m in random.sample(matches, k=max(1, a.rate // 100)):
+            for m in random.choices(matches, k=max(1, a.rate // 100)):
                 batch.setdefault(m, []).append(nxt(m, "odds", home=round(random.uniform(1.2, 4), 2), away=round(random.uniform(1.2, 4), 2)))
             if not goal_done and a.goal_at and time.monotonic() - t0 >= a.goal_at:
                 goal_done = True
@@ -40,8 +41,10 @@ async def main(a):
                     score[m][0] += 1
                     batch.setdefault(m, []).extend([nxt(m, "suspend"), nxt(m, "score", home=score[m][0], away=score[m][1])]
                                                    + [nxt(m, "odds", home=1.5, away=3.1) for _ in range(20)])
+            by_part = {}  # one send per partition per tick; a match always maps to one partition, so its order holds
             for m, msgs in batch.items():
-                await producer.send_with_partitioning(msgs, Partitioning.messages_key(m))
+                by_part.setdefault(zlib.crc32(m.encode()) % a.partitions, []).extend(msgs)
+            await asyncio.gather(*(producer.send_with_partitioning(msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 
