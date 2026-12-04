@@ -7,13 +7,14 @@ real money.
 """
 import argparse
 import asyncio
+import signal
 import time
 from collections import defaultdict
 from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, SendMessage
 
-from common import BUDGET, CAMPAIGNS, DEFAULT_URL, STREAM, WINS, Window, load, msg
+from common import BUDGET, CAMPAIGNS, DEFAULT_URL, STREAM, WINS, Window, consume, load, msg
 
 
 async def main(a):
@@ -53,11 +54,17 @@ async def main(a):
             print(f"win-to-pacing lag p99 {r['p99']:5.1f}ms  paused {len(paused):>2}/20  "
                   f"overspend this run ${sum(over.values()):,.2f}", flush=True)
 
-    async with out:
-        await asyncio.gather(wins.consume_messages(on_win, None), report())
+    # Ctrl-C stores the offsets and leaves the group, so a restart resumes at once. The handler
+    # also works where SIGINT starts ignored, as in a background job of a script.
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, asyncio.current_task().cancel)
+    async with out, wins:
+        await asyncio.gather(consume(wins, on_win), report())
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--url", default=DEFAULT_URL)
-    asyncio.run(main(p.parse_args()))
+    try:
+        asyncio.run(main(p.parse_args()))
+    except asyncio.CancelledError:   # Ctrl-C
+        pass

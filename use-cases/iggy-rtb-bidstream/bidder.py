@@ -9,12 +9,13 @@ import asyncio
 import os
 import random
 import time
+import zlib
 from collections import defaultdict, deque
 from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
-from common import BIDS, BUDGET, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, load, msg
+from common import BIDS, BUDGET, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, consume, load, msg
 
 
 async def main(a):
@@ -26,13 +27,27 @@ async def main(a):
     wait = timedelta(seconds=1)
     every_second = CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))
     retry = dict(init_retries=60, init_retry_interval=timedelta(seconds=1))
-    requests = await client.consumer_group("bidders", STREAM, REQUESTS, polling_strategy=PollingStrategy.Last(),
+    requests = await client.consumer_group("bidders", STREAM, REQUESTS, polling_strategy=PollingStrategy.Next(),
                                            poll_options=PollOptions(count=1000, max_wait=wait, commit=every_second), **retry)
     imps = await client.consumer_group(f"{me}-imp", STREAM, IMPRESSIONS, polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
                                        poll_options=PollOptions(count=1000, max_wait=wait), **retry)
     budget = await client.consumer_group(f"{me}-budget", STREAM, BUDGET, polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
                                          poll_options=PollOptions(count=1000, max_wait=wait), **retry)
     seen = defaultdict(deque)   # (user, campaign) -> impression times
+    bids_out = {}   # partition -> bids, flushed every 2 ms
+
+    async def answer(bid, rid):
+        if a.think_ms:
+            await asyncio.sleep(a.think_ms / 1000)   # model time runs alongside other requests, not one after another
+        bids_out.setdefault(zlib.crc32(rid.encode()) % 16, []).append(SendMessage(bid))
+
+    async def flush():
+        while True:
+            await asyncio.sleep(0.002)
+            if bids_out:
+                batch = dict(bids_out)
+                bids_out.clear()
+                await asyncio.gather(*(out.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in batch.items()))
     paused = set()
 
     async def on_imp(m):
@@ -45,6 +60,8 @@ async def main(a):
 
     async def on_request(m):
         r = load(m.payload())
+        if (time.time_ns() - r["ns"]) / 1e6 > r["tmax"] - a.think_ms:
+            return   # the auction closes before this bid could reach it, as with requests queued before a bidder joins
         now, choices = time.monotonic(), []
         for c, spec in CAMPAIGNS.items():
             if c in paused:
@@ -54,19 +71,18 @@ async def main(a):
                 q.popleft()
             if len(q) < spec["cap"]:
                 choices.append((c, spec["cpm"]))
-        if a.think_ms:
-            await asyncio.sleep(a.think_ms / 1000)
         if choices:
             c, cpm = random.choice(choices)
             bid = msg(id=r["id"], user=r["user"], campaign=c, price=round(cpm / 1000, 5))
         else:
             bid = msg(id=r["id"], user=r["user"], campaign=None, price=0)
-        await out.send_with_partitioning([SendMessage(bid)], Partitioning.messages_key(r["id"]))
+        if a.think_ms:
+            asyncio.create_task(answer(bid, r["id"]))
+        else:
+            await answer(bid, r["id"])
 
     async with out:
-        await asyncio.gather(requests.consume_messages(on_request, None),
-                             imps.consume_messages(on_imp, None),
-                             budget.consume_messages(on_budget, None))
+        await asyncio.gather(flush(), consume(requests, on_request), consume(imps, on_imp), consume(budget, on_budget))
 
 
 if __name__ == "__main__":

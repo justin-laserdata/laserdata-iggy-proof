@@ -4,7 +4,7 @@ import time
 
 STREAM = "rtb"
 REQUESTS, BIDS, WINS, IMPRESSIONS, BUDGET = "requests", "bids", "wins", "impressions", "budget"
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"   # send small requests at once (Nagle off)
 CAMPAIGNS = {f"C{i:02d}": {"cpm": 2.0 + i * 0.25, "budget_per_min": 50.0, "cap": 3} for i in range(20)}
 
 
@@ -15,6 +15,13 @@ def msg(**d) -> bytes:
 
 def load(b: bytes) -> dict:
     return json.loads(b)
+
+
+async def consume(consumer, handle):
+    """Feeds each message to handle. In 0.10.0, consume_messages() fell behind at a few
+    thousand messages a second with CPU to spare; iter_messages() keeps up."""
+    async for m in consumer.iter_messages():
+        await handle(m)
 
 
 class Window:

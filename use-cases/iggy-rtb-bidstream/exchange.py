@@ -9,12 +9,14 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from collections import defaultdict, deque
 from datetime import timedelta
+from itertools import islice
 
 from apache_iggy import AutoCommit, CommitPolicy, DirectProducerConfig, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
-from common import BIDS, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, WINS, Window, load, msg
+from common import BIDS, CAMPAIGNS, DEFAULT_URL, IMPRESSIONS, REQUESTS, STREAM, WINS, Window, consume, load, msg
 
 
 async def main(a):
@@ -29,6 +31,13 @@ async def main(a):
                                                                 commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))),
                                        init_retries=60, init_retry_interval=timedelta(seconds=1))
     pending, rtt, stats = {}, Window(), defaultdict(int)
+    wins_out, imps_out = {}, {}   # partition -> messages, flushed every 10 ms
+    part = lambda key, n: zlib.crc32(key.encode()) % n   # a key always maps to one partition
+
+    async def flush(producer, out):
+        batch = dict(out)
+        out.clear()
+        await asyncio.gather(*(producer.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in batch.items()))
     shown = defaultdict(deque)   # (user, campaign) -> impression times in the last minute
 
     async def on_bid(m):
@@ -43,8 +52,8 @@ async def main(a):
         rtt.add(ms)
         if b.get("campaign") and random.random() < a.win_rate:
             c, u = b["campaign"], b["user"]
-            await win_p.send_with_partitioning([SendMessage(msg(campaign=c, price=b["price"]))], Partitioning.messages_key(c))
-            await imp_p.send_with_partitioning([SendMessage(msg(campaign=c, user=u))], Partitioning.messages_key(u))
+            wins_out.setdefault(part(c, 8), []).append(SendMessage(msg(campaign=c, price=b["price"])))
+            imps_out.setdefault(part(u, 16), []).append(SendMessage(msg(campaign=c, user=u)))
             q, now = shown[(u, c)], time.monotonic()
             q.append(now)
             while q and now - q[0] > 60:
@@ -56,19 +65,19 @@ async def main(a):
         due, n = time.monotonic(), 0
         async with req, win_p, imp_p:
             while True:
-                per_tick = max(1, a.rate // 1000)
-                by_user = {}
+                per_tick = max(1, a.rate // 100)
+                by_part = {}  # one send per partition per tick
                 for _ in range(per_tick):
                     n += 1
                     rid, user = f"r{n}", f"u{random.randrange(a.users)}"
                     pending[rid] = time.time_ns()
-                    by_user.setdefault(user, []).append(SendMessage(msg(id=rid, user=user, tmax=a.tmax, floor=1.5)))
-                for user, ms in by_user.items():
-                    await req.send_with_partitioning(ms, Partitioning.messages_key(user))
-                for rid in [r for r, t in list(pending.items())[:per_tick] if (time.time_ns() - t) / 1e6 > a.tmax]:
+                    by_part.setdefault(part(user, 16), []).append(SendMessage(msg(id=rid, user=user, tmax=a.tmax, floor=1.5)))
+                await asyncio.gather(*(req.send_with_partitioning(ms, Partitioning.partition_id(p)) for p, ms in by_part.items()),
+                                     flush(win_p, wins_out), flush(imp_p, imps_out))
+                for rid in [r for r, t in islice(pending.items(), per_tick) if (time.time_ns() - t) / 1e6 > a.tmax]:
                     pending.pop(rid, None)
                     stats["no_bid"] += 1
-                due += 0.001
+                due += 0.01
                 await asyncio.sleep(max(0.0, due - time.monotonic()))
 
     async def report():
@@ -78,7 +87,7 @@ async def main(a):
             print(f"{r['n']:>7,} auctions/s  round trip p50 {r['p50']:5.1f}ms  p99 {r['p99']:5.1f}ms  p99.9 {r['p999']:5.1f}ms  "
                   f"timeouts {stats['timeouts']}  no-bid {stats['no_bid']}  cap violations {stats['cap_violations']}", flush=True)
 
-    await asyncio.gather(send_requests(), bids.consume_messages(on_bid, None), report())
+    await asyncio.gather(send_requests(), consume(bids, on_bid), report())
 
 
 if __name__ == "__main__":
