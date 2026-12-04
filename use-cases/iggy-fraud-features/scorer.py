@@ -15,7 +15,7 @@ from datetime import timedelta
 from apache_iggy import (AutoCommit, CommitPolicy, Durability, IggyClient, Partitioning, PollingStrategy, PollOptions,
                          SendMessage)
 
-from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, batches, group_reader, load, msg
+from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, batches, group_reader, load, msg, send
 
 
 async def main(a):
@@ -40,7 +40,7 @@ async def main(a):
             batch, ns = dict(pending), list(pending_ns)
             pending.clear()
             pending_ns.clear()
-            await asyncio.gather(*(out.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in batch.items()))
+            await asyncio.gather(*(send(client, out, ms, Partitioning.partition_id(n)) for n, ms in batch.items()))
             done = time.time_ns()
             for x in ns:
                 lat.add((done - x) / 1e6)

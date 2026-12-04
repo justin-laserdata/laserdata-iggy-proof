@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
 
-from common import AUTHS, DEFAULT_URL, STREAM, msg
+from common import AUTHS, DEFAULT_URL, STREAM, msg, send
 
 
 async def main(a):
@@ -43,7 +43,7 @@ async def main(a):
             by_part = {}
             for b in batch:
                 by_part.setdefault(zlib.crc32(b["card"].encode()) % a.partitions, []).append(SendMessage(msg(**b)))
-            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
+            await asyncio.gather(*(send(client, p, ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
             due += 0.001
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 
