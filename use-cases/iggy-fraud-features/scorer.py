@@ -15,7 +15,7 @@ from datetime import timedelta
 from apache_iggy import (AutoCommit, CommitPolicy, Durability, IggyClient, Partitioning, PollingStrategy, PollOptions,
                          SendMessage)
 
-from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, group_reader, load, msg
+from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, batches, group_reader, load, msg
 
 
 async def main(a):
@@ -46,14 +46,14 @@ async def main(a):
                 lat.add((done - x) / 1e6)
 
     async def read_features():
-        async for polled in feats:
+        async for polled in batches(feats):
             for m in polled.messages:
                 f = load(m.payload())
                 cache[(f["k"], f["f"])] = f["v"]
             await asyncio.sleep(0)
 
     async def read_auths():
-        async for polled in auths:
+        async for polled in batches(auths):
             for m in polled.messages:
                 on_auth(m)
             ready.set()

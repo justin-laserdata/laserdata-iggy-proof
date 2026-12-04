@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
-from common import AUTHS, DEFAULT_URL, STREAM, group_reader, load
+from common import AUTHS, DEFAULT_URL, STREAM, batches, group_reader, load
 
 
 async def main(a):
@@ -42,7 +42,7 @@ async def main(a):
                 r["good_blocked"] += 1
 
     async def consume():
-        async for polled in replay:
+        async for polled in batches(replay):
             for m in polled.messages:
                 on_auth(m)
             idle[0] = time.monotonic()

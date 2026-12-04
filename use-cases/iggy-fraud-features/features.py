@@ -14,7 +14,7 @@ from datetime import timedelta
 from apache_iggy import (AutoCommit, CommitPolicy, DirectProducerConfig, Durability, IggyClient, Partitioning, PollingStrategy,
                          PollOptions, SendMessage)
 
-from common import AUTHS, DEFAULT_URL, FEATURES, STREAM, Window, ensure_topic, group_reader, load, msg
+from common import AUTHS, DEFAULT_URL, FEATURES, STREAM, Window, ensure_topic, batches, group_reader, load, msg
 
 
 async def main(a):
@@ -54,7 +54,7 @@ async def main(a):
         pending_ns.append(x["ns"])
 
     async def consume():
-        async for polled in auths:
+        async for polled in batches(auths):
             for m in polled.messages:
                 on_auth(m)
             ready.set()

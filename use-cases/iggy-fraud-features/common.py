@@ -1,4 +1,5 @@
 """Shared settings for the fraud and risk features kit."""
+import asyncio
 import json
 import time
 
@@ -26,6 +27,20 @@ async def group_reader(client, topic, group, **kw):
     except Exception:
         pass   # already there
     return await client.reader(STREAM, topic, consumer=Consumer.Group(group), **kw)
+
+
+async def batches(reader):
+    """The reader's batches. A ReadError, such as one during a leader change, is logged and reading goes on:
+    the reader stays usable and retries by itself."""
+    from apache_iggy import ReadError
+    while True:
+        try:
+            async for polled in reader:
+                yield polled
+            return
+        except ReadError as err:
+            print(f"read error, retrying: {err}", flush=True)
+            await asyncio.sleep(0.1)
 
 
 def msg(**d) -> bytes:
