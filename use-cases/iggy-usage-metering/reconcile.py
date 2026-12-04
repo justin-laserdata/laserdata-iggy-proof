@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
-from common import DEFAULT_URL, ROLLUPS, STREAM, USAGE, load
+from common import DEFAULT_URL, ROLLUPS, STREAM, USAGE, iterate, load
 
 
 async def read_all(client, topic, since_us, handler):
@@ -28,7 +28,7 @@ async def read_all(client, topic, since_us, handler):
             await asyncio.sleep(0.5)
         stop.set()
 
-    await asyncio.gather(c.consume_messages(on, stop), until_idle())
+    await asyncio.gather(iterate(c, on, stop), until_idle())
 
 
 async def main(a):

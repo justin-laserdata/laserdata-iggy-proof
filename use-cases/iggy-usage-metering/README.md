@@ -121,6 +121,8 @@ python usage_emitter.py --rate 10000 --burst 10 --burst-at 30 --persisted
 
 **Pass:** the cutoff is published within a second of crossing, and overage stays below one second of that customer's usage.
 
+In Python, this burst outruns the meter. Two meters in one group process about 16,000 events a second together, so at ten times 10,000 the cutoff comes late. To run more meters, start them before the emitter: a meter that joins under load leaves the partitions handed to it unread for about 30 seconds.
+
 ### Restart the meter
 
 Stop the meter mid-minute and start it again; it re-reads from its last committed offset.
