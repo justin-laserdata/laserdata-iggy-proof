@@ -20,10 +20,11 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     out = await bus(client)
-    replies = await client.consumer_group("callers", STREAM, SESSION, polling_strategy=PollingStrategy.Last(),
+    replies = await client.consumer_group("callers", STREAM, SESSION, polling_strategy=PollingStrategy.Next(),
                                           poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=100),
                                                                    commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
-    waiting, turn, overhead = {}, Window(), Window()
+    waiting, turn, overhead, hops = {}, Window(), Window(), Window()
+    answered, doubles = set(), 0   # a second reply to an answered turn is a double reply
 
     async def say(call, n):
         waiting[(call, n)] = time.time_ns()
@@ -32,10 +33,16 @@ async def main(a):
 
     async def on_event(m):
         e = load(m.payload())
+        nonlocal doubles
+        if e["t"] == "agent_said":
+            hops.add((time.time_ns() - e["ns"]) / 1e6)
+            if (e["call"], e["turn"]) in answered:
+                doubles += 1
         start = waiting.get((e["call"], e["turn"])) if e["t"] == "agent_said" else None
         if start is None or e["ns"] < start:
             return                                        # only replies to this run's turns, each heard once
         del waiting[(e["call"], e["turn"])]
+        answered.add((e["call"], e["turn"]))
         ms = (time.time_ns() - start) / 1e6
         turn.add(ms)
         overhead.add(ms - e["work_ms"])
@@ -51,10 +58,10 @@ async def main(a):
     async def report():
         while True:
             await asyncio.sleep(1)
-            t, o = turn.flush(), overhead.flush()
+            t, o, h = turn.flush(), overhead.flush(), hops.flush()
             ok = "PASS" if t["p99"] < a.budget_ms else "FAIL"
             print(f"{t['n']:>5} turns/s  turn p50 {t['p50']:6.0f}ms  p99 {t['p99']:6.0f}ms  |  orchestration overhead "
-                  f"p50 {o['p50']:5.1f}ms  p99 {o['p99']:5.1f}ms  {ok} (<{a.budget_ms}ms)", flush=True)
+                  f"p50 {o['p50']:5.1f}ms  p99 {o['p99']:5.1f}ms  {ok} (<{a.budget_ms}ms)  |  reply hop p50 {h['p50']:5.1f}ms  p99 {h['p99']:5.1f}ms  double replies {doubles}", flush=True)
 
     async with out, replies:
         await asyncio.gather(replies.consume_messages(on_event, None), start_calls(), report())
