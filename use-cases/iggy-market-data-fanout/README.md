@@ -80,9 +80,13 @@ Needs Docker and Python 3.11+.
 ```bash
 docker compose up -d                 # Apache Iggy 0.10.0 on :8090
 pip install -r requirements.txt      # apache-iggy 0.10.0
-python feed.py --rate 20000 &        # 500 symbols, 128-byte ticks
-python desk.py --name risk &
-python desk.py --name pnl
+python feed.py --create-only         # the stream and the 16-partition topic, before any desk joins
+for i in 1 2 3 4; do                 # 4 copies of each desk split its 16 partitions, 4 each
+  python desk.py --name risk & python desk.py --name pnl &
+done
+for s in 0 1 2 3; do                 # 500 symbols, 128-byte ticks; 4 copies of the feed,
+  python feed.py --rate 20000 --shard $s --shards 4 &   # each sends a quarter of the symbols
+done
 ```
 
 The producer ([`feed.py`](feed.py)):
@@ -122,9 +126,9 @@ shows behaviour; peak numbers come from the Rust benchmark.
 
 | Test | Run | Pass |
 |---|---|---|
-| Market-open burst | `python feed.py --rate 20000 --burst 10 --burst-at 30 --burst-for 60` | Every desk's p99 stays under 5 ms through the 10× spike; gaps stay 0. |
-| Kill a desk | Ctrl-C the risk desk, wait 30 s, `python desk.py --name risk` | Resumes from its committed offset with no gaps; up to one second is redelivered and skipped by sequence. |
-| Join late | `python late_joiner.py --since 300` | Catches up on all 500 symbols with 0 gaps, then goes live. |
+| Market-open burst | `python feed.py --rate 20000 --burst 10 --burst-at 30 --burst-for 60 --shard $s --shards 4` for `s` 0 to 3 | Every desk's p99 stays under 5 ms through the 10× spike; gaps stay 0. |
+| Kill a desk | Ctrl-C every risk copy, wait 30 s, start 4 copies of `python desk.py --name risk` | Resumes from its committed offset with no gaps; up to one second is redelivered and skipped by sequence. |
+| Join late | 6 copies of `python late_joiner.py --since 300 --group late` | Catches up on all 500 symbols with 0 gaps, then goes live. |
 
 ## Benchmark it against latency-tuned Kafka
 

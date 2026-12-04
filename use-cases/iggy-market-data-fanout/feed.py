@@ -2,6 +2,8 @@
 
 Ticks for one symbol always land on the same partition (keyed by bucket), so
 per-symbol order and gap detection hold. Each tick carries its send time.
+Run several copies with --shard i --shards N to split the symbols, and the rate, between them:
+each symbol has exactly one sender, so its sequence numbers stay in order.
 """
 import argparse
 import asyncio
@@ -20,34 +22,45 @@ async def main(a):
     await client.connect()
     producer = await client.producer(
         STREAM, TOPIC,
-        mode=DirectProducerConfig(batch_length=1000, linger_time=timedelta(microseconds=100)),
+        mode=DirectProducerConfig(batch_length=1000, linger_time=timedelta(0)),
         topic_partitions_count=a.partitions,
         topic_durability=Durability.REPLICATED if a.durability == "replicated" else Durability.PERSISTED,
     )
-    symbols = [f"SYM{i:04d}" for i in range(a.symbols)]
-    bucket = {s: zlib.crc32(s.encode()) % a.partitions for s in symbols}
+    if a.create_only:  # the producer above created the stream and topic
+        return
+    bucket = {s: zlib.crc32(s.encode()) % a.partitions for s in (f"SYM{i:04d}" for i in range(a.symbols))}
+    symbols = [s for s, b in bucket.items() if b % a.shards == a.shard]
     seq = {s: 0 for s in symbols}
     mid = {s: random.uniform(100, 3000) for s in symbols}
     started, sent = time.monotonic(), 0
-    due = started
+    last, owed, second, sec_sent = started, 0.0, started, 0
     async with producer:
         while a.seconds == 0 or time.monotonic() - started < a.seconds:
-            t = time.monotonic() - started
-            rate = a.rate * (a.burst if a.burst_at <= t < a.burst_at + a.burst_for else 1)
-            per_ms = max(1, int(rate / 1000))
+            now = time.monotonic()
+            t = now - started
+            rate = a.rate / a.shards * (a.burst if a.burst_at <= t < a.burst_at + a.burst_for else 1)
+            owed, last = owed + rate * (now - last), now  # pace by schedule: a slow loop sends more per pass
+            n = min(int(owed), max(1, int(rate / 20)))
+            if n == 0:
+                await asyncio.sleep(0.0005)
+                continue
+            owed -= n
             batches = {}
-            for _ in range(per_ms):
+            for _ in range(n):
                 s = random.choice(symbols)
                 seq[s] += 1
                 mid[s] *= 1 + random.gauss(0, 0.0002)
                 batches.setdefault(bucket[s], []).append(
                     SendMessage(pack(s, seq[s], mid[s] - 0.05, mid[s] + 0.05, a.size)))
-            for b, msgs in batches.items():
-                await producer.send_with_partitioning(msgs, Partitioning.messages_key(f"bucket-{b}"))
-            sent += per_ms
-            due += per_ms / rate  # pace by schedule, so a burst does not stall the steady phase after it
-            await asyncio.sleep(max(0.0, due - time.monotonic()))
-    print(f"sent {sent:,} ticks")
+            await asyncio.gather(*(producer.send_with_partitioning(msgs, Partitioning.partition_id(b))
+                                   for b, msgs in batches.items()))
+            sent, sec_sent = sent + n, sec_sent + n
+            if now - second >= 1.0:
+                print(f"[feed {a.shard}/{a.shards}] {sec_sent / (now - second):>9,.0f}/s sent  target {rate:,.0f}/s  "
+                      f"total {sent:,}", flush=True)
+                second, sec_sent = now, 0
+            await asyncio.sleep(0)
+    print(f"sent {sent:,} ticks", flush=True)
 
 
 if __name__ == "__main__":
@@ -62,4 +75,7 @@ if __name__ == "__main__":
     p.add_argument("--burst-at", type=float, default=30.0)
     p.add_argument("--burst-for", type=float, default=60.0)
     p.add_argument("--durability", choices=["replicated", "persisted"], default="replicated")
+    p.add_argument("--shard", type=int, default=0, help="this copy sends the symbols whose partition %% shards == shard")
+    p.add_argument("--shards", type=int, default=1, help="copies of the feed; each sends rate / shards")
+    p.add_argument("--create-only", action="store_true", help="create the stream and topic, then exit")
     asyncio.run(main(p.parse_args()))

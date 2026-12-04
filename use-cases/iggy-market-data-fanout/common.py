@@ -5,7 +5,7 @@ import time
 # symbol(8) seq(8) sent_ns(8) bid(8) ask(8) bid_qty(4) ask_qty(4) = 48 bytes, padded to --size
 TICK = struct.Struct("<8sQQddII")
 STREAM, TOPIC = "market", "ticks"
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 
 
 def pack(symbol: str, seq: int, bid: float, ask: float, size: int) -> bytes:
