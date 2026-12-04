@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, ReadError, SendMessage
 
 from common import DEFAULT_URL, LEADERBOARD, STREAM, TELEMETRY, Window, load, msg
 
@@ -41,7 +41,16 @@ async def main(a):
                     r = lat.flush()
                     print(f"leaderboard  kill-to-board p50 {r['p50']:6.0f}ms  p99 {r['p99']:6.0f}ms  (board refresh 500 ms)", flush=True)
 
-    await asyncio.gather(events.consume_messages(on_event, None), publish())
+    async def read():
+        while True:
+            try:
+                async for m in events.iter_messages():   # far cheaper per message than a consume_messages() callback
+                    await on_event(m)
+            except ReadError as e:                      # the consumer retries by itself; log it and read on
+                print(f"read error, retrying: {e}", flush=True)
+                await asyncio.sleep(0.1)
+
+    await asyncio.gather(read(), publish())
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, ReadError, SendMessage
 
 from common import DEFAULT_URL, FLAGS, STREAM, TELEMETRY, load, msg
 
@@ -32,14 +32,20 @@ async def main(a):
             q.popleft()
         if sum(x[1] for x in q) > a.limit:
             flagged.add(e["player"])
-            first_ns = q[0][2]
+            first_ns = e["ns"]                    # the gain that took the player over the limit
             await out.send_with_partitioning([SendMessage(msg(player=e["player"], reason="currency_spike"))],
                                              Partitioning.messages_key(e["player"]))
             print(f"FLAG {e['player']} earned {sum(x[1] for x in q):,} in 10 s; caught "
                   f"{(time.time_ns() - first_ns) / 1e6:.0f} ms after the first suspicious gain", flush=True)
 
     async with out:
-        await events.consume_messages(on_event, None)
+        while True:
+            try:
+                async for m in events.iter_messages():   # far cheaper per message than a consume_messages() callback
+                    await on_event(m)
+            except ReadError as e:                      # the consumer retries by itself; log it and read on
+                print(f"read error, retrying: {e}", flush=True)
+                await asyncio.sleep(0.1)
 
 
 if __name__ == "__main__":

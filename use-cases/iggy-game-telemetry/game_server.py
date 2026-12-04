@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from datetime import timedelta
 
 from apache_iggy import BackgroundProducerConfig, BackpressureMode, Durability, IggyClient, Partitioning, SendMessage
@@ -28,6 +29,7 @@ async def main(a):
                               mode=BackgroundProducerConfig(linger_time=timedelta(milliseconds=5), batch_length=2000,
                                                             failure_mode=BackpressureMode.fail_immediately()))
     handoff, overruns, dropped, n_tick = Window(), 0, 0, 0
+    waited, waited_total = 0.0, 0.0                       # seconds spent in handoffs longer than a tick
     t0, nxt = time.monotonic(), time.monotonic()
     async with p:
         while True:
@@ -47,12 +49,21 @@ async def main(a):
             if exploit:
                 by_match.setdefault("m0", []).append(SendMessage(msg(match="m0", player="m0-p7", e="currency", amount=5000, tick=n_tick)))
             h0 = time.perf_counter()
+            by_part = {}                                  # a match always maps to one partition, so its events stay in order
             for mt, ms in by_match.items():
-                try:
-                    await p.send_with_partitioning(ms, Partitioning.messages_key(mt))
-                except RuntimeError:
+                by_part.setdefault(zlib.crc32(mt.encode()) % a.partitions, []).extend(ms)
+            sent = await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()),
+                                        return_exceptions=True)
+            for ms, r in zip(by_part.values(), sent):
+                if isinstance(r, RuntimeError):
                     dropped += len(ms)                    # buffer full: drop, never stall the tick
-            handoff.add((time.perf_counter() - h0) * 1e6)
+                elif isinstance(r, BaseException):
+                    raise r
+            h = time.perf_counter() - h0
+            handoff.add(h * 1e6)
+            if h > TICK:
+                waited += h
+                waited_total += h
             if time.perf_counter() - start > TICK:
                 overruns += 1
             n_tick += 1
@@ -62,6 +73,10 @@ async def main(a):
                 r = handoff.flush()
                 print(f"{int(live):>4} matches  ticks/s {r['n']:>3}  overruns {overruns}  "
                       f"event handoff per tick p50 {r['p50']:6.0f}µs  p99 {r['p99']:6.0f}µs  dropped {dropped}", flush=True)
+                if waited:
+                    print(f"      game loop waited on the handoff: longest {r['max'] / 1e3:.0f} ms, {waited * 1e3:.0f} ms this second, "
+                          f"{waited_total:.2f} s in all", flush=True)
+                    waited = 0.0
 
 
 if __name__ == "__main__":
