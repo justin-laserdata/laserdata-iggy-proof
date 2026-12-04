@@ -7,11 +7,12 @@ Uses ClickHouse's HTTP interface (no extra packages). Set --clickhouse '' to wri
 import argparse
 import asyncio
 import json
+import signal
 import time
 import urllib.request
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollOptions, PollingStrategy
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollOptions, PollingStrategy, ReadError
 
 from common import DEFAULT_URL, EVENTS, STREAM, Window, load
 
@@ -29,10 +30,11 @@ async def main(a):
     events = await client.consumer_group("clickhouse-sink", STREAM, EVENTS, polling_strategy=PollingStrategy.Next(), poll_options=PollOptions(count=10000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     if a.clickhouse:
         post(a.clickhouse, DDL.encode())
-    batch, fresh = [], Window()
+    batch, fresh, seen = [], Window(), [0]
 
     async def on_event(m):
         batch.append(load(m.payload()))
+        seen[0] += 1
 
     async def flush():
         while True:
@@ -42,7 +44,13 @@ async def main(a):
             rows, batch[:] = list(batch), []
             body = "\n".join(json.dumps({k: r.get(k) for k in ("ns", "svc", "level", "status", "ms", "msg")}) for r in rows).encode()
             if a.clickhouse:
-                await asyncio.to_thread(post, a.clickhouse + "?query=INSERT%20INTO%20events%20FORMAT%20JSONEachRow", body)
+                while True:   # ClickHouse slow or down: keep this batch and try again rather than lose it
+                    try:
+                        await asyncio.to_thread(post, a.clickhouse + "?query=INSERT%20INTO%20events%20FORMAT%20JSONEachRow", body)
+                        break
+                    except Exception as e:
+                        print(f"sink  insert failed ({type(e).__name__}), retrying", flush=True)
+                        await asyncio.sleep(1)
             else:
                 with open(f"events-{int(time.time() // 60)}.jsonl", "ab") as f:
                     f.write(body + b"\n")
@@ -56,8 +64,23 @@ async def main(a):
             r = fresh.flush()
             print(f"sink  event-to-queryable p50 {r['p50']:7.1f}ms  p99 {r['p99']:7.1f}ms  (flush every {a.flush_ms} ms)", flush=True)
 
-    stop = asyncio.Event()
-    await asyncio.gather(events.consume_messages(on_event, stop), flush(), report())
+    # Ctrl-C or SIGTERM ends the read loop at once, also when the shell started this in the background with SIGINT ignored.
+    stopping = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, lambda: stopping.append(asyncio.ensure_future(events.shutdown())))
+    tasks = [asyncio.create_task(flush()), asyncio.create_task(report())]
+    try:
+        while not stopping:
+            try:
+                async for m in events.iter_messages():
+                    await on_event(m)
+            except ReadError as e:
+                print(f"sink  read error {e}, retrying", flush=True)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await events.shutdown()
+        print(f"sink  read {seen[0]:,} events, {len(batch):,} not yet written", flush=True)
 
 
 if __name__ == "__main__":

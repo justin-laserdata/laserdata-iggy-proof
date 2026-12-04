@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from datetime import timedelta
 
 from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
@@ -19,7 +20,7 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     p = await client.producer(STREAM, EVENTS, topic_partitions_count=a.partitions, topic_durability=Durability.REPLICATED,
-                              mode=DirectProducerConfig(batch_length=2000, linger_time=timedelta(milliseconds=2)))
+                              mode=DirectProducerConfig(batch_length=2000, linger_time=timedelta(0)))
     services = [f"svc-{i:03d}" for i in range(a.services)]
     broken = set(random.sample(services, k=max(1, a.services // 20)))
     t0, due, marked = time.monotonic(), time.monotonic(), False
@@ -27,7 +28,7 @@ async def main(a):
         while True:
             t = time.monotonic() - t0
             incident = a.incident_at and a.incident_at <= t < a.incident_at + a.incident_for
-            by_svc = {}
+            by_part = {}
             for _ in range(max(1, a.rate // 100)):
                 s = random.choice(services)
                 bad = incident and s in broken
@@ -36,11 +37,11 @@ async def main(a):
                     extra = {}
                     if bad and not marked:
                         extra, marked = {"incident_start": True}, True
-                    by_svc.setdefault(s, []).append(SendMessage(msg(
+                    by_part.setdefault(zlib.crc32(s.encode()) % a.partitions, []).append(SendMessage(msg(
                         svc=s, level="error" if err else "info", status=500 if err else 200,
                         ms=round(random.lognormvariate(3, 0.5), 1), msg="upstream timeout" if err else "ok", **extra)))
-            for s, ms in by_svc.items():
-                await p.send_with_partitioning(ms, Partitioning.messages_key(s))
+            # One concurrent send per partition per tick; a service always maps to one partition.
+            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 
