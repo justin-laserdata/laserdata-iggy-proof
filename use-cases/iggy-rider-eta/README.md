@@ -54,7 +54,7 @@ Iggy addresses the broker side by design: it is written in Rust with no garbage 
 
 ## Build it: couriers, a dispatcher and an ETA service
 
-The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0 with TCP and QUIC listeners, simulates 20,000 couriers over Manhattan with 50 new orders a second, and runs a dispatcher and an ETA service.
+The repo needs Docker and Python 3.11 or later. It starts Iggy 0.10.0 with TCP and QUIC listeners, simulates 20,000 couriers over Manhattan with 50 new orders a second, and runs a dispatcher and two ETA services.
 
   
 ```
@@ -66,6 +66,7 @@ python couriers.py --couriers 20000 &
 sleep 3
 python dispatcher.py &
 sleep 3
+python eta.py &
 python eta.py
 ```
 
@@ -114,6 +115,8 @@ python couriers.py --couriers 20000 --surge 3 --surge-at 60 --surge-for 120
 ```
 
 **Pass:** ping-to-ETA p99 stays under 500 ms through the surge, and dispatch keeps assigning within a second of each order.
+
+The two ETA services share the pings through their consumer group. One ETA service also keeps up with the surge on its own.
 
 ### A bad network
 

@@ -7,13 +7,14 @@ courier's last position by replaying the last 30 seconds of pings, so it holds n
 import argparse
 import asyncio
 import os
+import signal
 import time
 from collections import defaultdict
 from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
-from common import DEFAULT_URL, ETA, ORDERS, PINGS, STREAM, Window, cell, km, load, msg
+from common import ASSIGNMENTS, DEFAULT_URL, ORDERS, PINGS, STREAM, Window, cell, iterate, km, load, msg
 
 
 async def main(a):
@@ -24,7 +25,7 @@ async def main(a):
                                         poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1)))
     orders = await client.consumer_group("dispatch-orders", STREAM, ORDERS, polling_strategy=PollingStrategy.Next(),
                                          poll_options=PollOptions(count=2000, max_wait=timedelta(seconds=1), commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
-    out = await client.producer(STREAM, ETA, topic_partitions_count=8)
+    out = await client.producer(STREAM, ASSIGNMENTS, topic_partitions_count=8)
     last = {}                      # courier -> (lat, lon, ns, seq)
     grid = defaultdict(set)        # cell -> couriers
     busy, stale = set(), Window()
@@ -64,16 +65,17 @@ async def main(a):
         asyncio.get_running_loop().call_later(a.trip_s, busy.discard, c)
 
     async def report():
-        while True:
+        while not stop.is_set():
             await asyncio.sleep(1)
             r = stale.flush()
             print(f"{r['n']:>5} dispatched/s  position age at dispatch p50 {r['p50']:7.0f}ms  p99 {r['p99']:7.0f}ms  "
                   f"couriers known {len(last):,}", flush=True)
 
     stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):   # Ctrl-C stops cleanly, so the group frees its partitions
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     async with out, pings, orders:
-        await asyncio.gather(pings.consume_messages(on_ping, stop),
-                             orders.consume_messages(on_order, stop), report())
+        await asyncio.gather(iterate(pings, on_ping, stop), iterate(orders, on_order, stop), report())
 
 
 if __name__ == "__main__":

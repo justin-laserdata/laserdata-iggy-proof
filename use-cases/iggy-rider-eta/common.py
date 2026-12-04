@@ -4,8 +4,8 @@ import math
 import time
 
 STREAM = "mobility"
-PINGS, ORDERS, ETA = "pings", "orders", "eta"
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+PINGS, ORDERS, ASSIGNMENTS, ETA = "pings", "orders", "assignments", "eta"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 QUIC_URL = "iggy+quic://iggy:iggy@127.0.0.1:8080"
 CITY = (40.70, -74.02, 40.82, -73.92)   # a box over Manhattan: lat_min, lon_min, lat_max, lon_max
 CELL = 0.005                              # ~500 m grid cells for nearest-courier search
@@ -45,3 +45,38 @@ class Window:
         out = {"n": len(self.samples), "p50": pick(0.5), "p99": pick(0.99), "p999": pick(0.999), "max": s[-1]}
         self.samples, self.start = [], time.monotonic()
         return out
+
+
+async def iterate(consumer, handle, stop=None):
+    """Feeds each message to handle, as consumer.consume_messages(handle, stop) does. In 0.10.0 that
+    callback reader hands every message across threads and waits for it, which caps it at about
+    10,000 messages a second with the CPU mostly idle; iter_messages() runs in the event loop.
+    When stop is set, the message being handled finishes first."""
+    import asyncio
+    from apache_iggy import ReadError
+    busy = False
+
+    async def run():
+        nonlocal busy
+        while not (stop and stop.is_set()):
+            try:
+                async for m in consumer.iter_messages():
+                    busy = True
+                    await handle(m)
+                    busy = False
+                    if stop and stop.is_set():
+                        return
+            except ReadError as err:   # the consumer retries by itself; log it and read on
+                busy = False
+                print(f"read error: {err}", flush=True)
+
+    if stop is None:
+        await run()
+        return
+    task = asyncio.ensure_future(run())
+    waiter = asyncio.ensure_future(stop.wait())
+    await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    if not task.done() and not busy:
+        task.cancel()                  # parked waiting for messages
+    waiter.cancel()
+    await asyncio.gather(task, waiter, return_exceptions=True)
