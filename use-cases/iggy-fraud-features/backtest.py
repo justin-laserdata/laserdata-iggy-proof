@@ -10,24 +10,23 @@ from datetime import timedelta
 
 from apache_iggy import IggyClient, PollingStrategy, PollOptions
 
-from common import AUTHS, DEFAULT_URL, STREAM, load
+from common import AUTHS, DEFAULT_URL, STREAM, group_reader, load
 
 
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
-    replay = await client.consumer_group(f"backtest-{os.getpid()}", STREAM, AUTHS,
-                                         polling_strategy=PollingStrategy.Timestamp(int((time.time() - a.minutes * 60) * 1e6)),
-                                         poll_options=PollOptions(count=1000, max_wait=timedelta(milliseconds=500)))
-    seen, idle, stop, t0 = defaultdict(deque), [time.monotonic()], asyncio.Event(), time.monotonic()
+    replay = await group_reader(client, AUTHS, f"backtest-{os.getpid()}",
+                                start=PollingStrategy.Timestamp(int((time.time() - a.minutes * 60) * 1e6)),
+                                options=PollOptions(count=1000, max_wait=timedelta(milliseconds=500)))
+    seen, idle, t0 = defaultdict(deque), [time.monotonic()], time.monotonic()
     res = {th: {"blocked": 0, "attack_caught": 0, "attack_total": 0, "good_blocked": 0} for th in a.device_thresholds}
     n = 0
 
-    async def on_auth(m):
+    def on_auth(m):
         nonlocal n
         x = load(m.payload())
         n += 1
-        idle[0] = time.monotonic()
         t = x["ns"] / 1e9
         q = seen[x["device"]]
         q.append(t)
@@ -42,12 +41,20 @@ async def main(a):
             elif hit:
                 r["good_blocked"] += 1
 
-    async def until_idle():
-        while time.monotonic() - idle[0] < 2:
-            await asyncio.sleep(0.5)
-        stop.set()
+    async def consume():
+        async for polled in replay:
+            for m in polled.messages:
+                on_auth(m)
+            idle[0] = time.monotonic()
 
-    await asyncio.gather(replay.consume_messages(on_auth, stop), until_idle())
+    async def until_idle():
+        # Stop 2 s after the last batch, but give the first read up to 30 s to arrive.
+        while time.monotonic() - idle[0] < (30 if n == 0 else 2):
+            await asyncio.sleep(0.5)
+
+    task = asyncio.create_task(consume())
+    await until_idle()
+    task.cancel()
     print(f"replayed {n:,} authorizations from the last {a.minutes} min in {time.monotonic() - t0 - 2:.1f}s")
     for th, r in res.items():
         print(f"device_1m > {th:>3}: attack caught {r['attack_caught']}/{r['attack_total']}  good payments blocked {r['good_blocked']}")

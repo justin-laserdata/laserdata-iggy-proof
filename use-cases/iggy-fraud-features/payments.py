@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from datetime import timedelta
 
 from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
@@ -19,27 +20,30 @@ async def main(a):
     client = IggyClient.from_connection_string(a.url)
     await client.connect()
     p = await client.producer(STREAM, AUTHS, topic_partitions_count=a.partitions, topic_durability=Durability.REPLICATED,
-                              mode=DirectProducerConfig(batch_length=256, linger_time=timedelta(microseconds=200)))
+                              mode=DirectProducerConfig(batch_length=256, linger_time=timedelta(0)))
     t0, due, n = time.monotonic(), time.monotonic(), 0
-    attack_due = 0.0
+    normal_sent = attack_sent = 0   # counts are due by elapsed time, so a slow tick catches up instead of lowering the rate
     async with p:
         while True:
             t = time.monotonic() - t0
             attack = a.attack_at and a.attack_at <= t < a.attack_at + a.attack_for
             batch = []
-            for _ in range(max(1, a.tps // 1000)):
+            for _ in range(int(t * a.tps) - normal_sent):
+                normal_sent += 1
                 n += 1
                 batch.append(dict(id=f"a{n}", card=f"c{random.randrange(a.cards)}", device=f"d{random.randrange(a.cards)}",
                                   ip=f"ip{random.randrange(a.cards // 3)}", amount=round(random.lognormvariate(3.5, 1), 2)))
             if attack:
-                attack_due += a.attack_rate / 1000
-                for _ in range(int(attack_due)):
+                for _ in range(int((t - a.attack_at) * a.attack_rate) - attack_sent):
+                    attack_sent += 1
                     n += 1
                     batch.append(dict(id=f"a{n}", card=f"stolen{random.randrange(10**6)}", device="d-attacker", ip="ip-attacker",
                                       amount=round(random.uniform(0.5, 2), 2), attack=True))
-                attack_due -= int(attack_due)
+            # One send per partition per tick, in parallel, so the rate is not capped by one round trip per message.
+            by_part = {}
             for b in batch:
-                await p.send_with_partitioning([SendMessage(msg(**b))], Partitioning.messages_key(b["card"]))
+                by_part.setdefault(zlib.crc32(b["card"].encode()) % a.partitions, []).append(SendMessage(msg(**b)))
+            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
             due += 0.001
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 

@@ -5,7 +5,7 @@ import time
 STREAM = "payments"
 AUTHS, FEATURES, DECISIONS = "auths", "features", "decisions"
 RULES = {"device_1m": 20, "ip_1m": 60, "card_1m": 8}   # block when a count in the last minute exceeds these
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 
 
 async def ensure_topic(client, topic, **kw):
@@ -16,6 +16,16 @@ async def ensure_topic(client, topic, **kw):
         except Exception:
             if attempt == 2:
                 raise
+
+
+async def group_reader(client, topic, group, **kw):
+    """A batch reader in consumer group `group`, created first if missing. Copies start together, so one may lose the race."""
+    from apache_iggy import Consumer
+    try:
+        await client.create_consumer_group(STREAM, topic, group)
+    except Exception:
+        pass   # already there
+    return await client.reader(STREAM, topic, consumer=Consumer.Group(group), **kw)
 
 
 def msg(**d) -> bytes:

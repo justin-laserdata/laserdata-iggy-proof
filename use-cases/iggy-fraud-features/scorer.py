@@ -9,12 +9,13 @@ import argparse
 import asyncio
 import os
 import time
+import zlib
 from datetime import timedelta
 
 from apache_iggy import (AutoCommit, CommitPolicy, Durability, IggyClient, Partitioning, PollingStrategy, PollOptions,
                          SendMessage)
 
-from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, load, msg
+from common import AUTHS, DECISIONS, DEFAULT_URL, FEATURES, RULES, STREAM, Window, ensure_topic, group_reader, load, msg
 
 
 async def main(a):
@@ -22,27 +23,50 @@ async def main(a):
     await client.connect()
     await ensure_topic(client, AUTHS, topic_durability=Durability.REPLICATED)
     await ensure_topic(client, FEATURES)
-    auths = await client.consumer_group("scoring", STREAM, AUTHS, polling_strategy=PollingStrategy.Last(),
-                                        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=5),
-                                                                 commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
-    feats = await client.consumer_group(f"scorer-feats-{os.getpid()}", STREAM, FEATURES,
-                                        polling_strategy=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
-                                        poll_options=PollOptions(count=1000, max_wait=timedelta(seconds=5)))
+    auths = await group_reader(client, AUTHS, "scoring", start=PollingStrategy.Next(),
+                               options=PollOptions(count=1000, max_wait=timedelta(seconds=5),
+                                                   commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
+    feats = await group_reader(client, FEATURES, f"scorer-feats-{os.getpid()}",
+                               start=PollingStrategy.Timestamp(int((time.time() - 60) * 1e6)),
+                               options=PollOptions(count=1000, max_wait=timedelta(seconds=5)))
     out = await client.producer(STREAM, DECISIONS, topic_partitions_count=16)
     cache, lat, stats = {}, Window(), {"attack_approved": 0, "attack_blocked": 0, "blocked": 0}
+    pending, pending_ns, ready = {}, [], asyncio.Event()   # partition -> decisions, sent as soon as a batch is scored
 
-    async def on_feature(m):
-        f = load(m.payload())
-        cache[(f["k"], f["f"])] = f["v"]
+    async def flush():
+        while True:
+            await ready.wait()
+            ready.clear()
+            batch, ns = dict(pending), list(pending_ns)
+            pending.clear()
+            pending_ns.clear()
+            await asyncio.gather(*(out.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in batch.items()))
+            done = time.time_ns()
+            for x in ns:
+                lat.add((done - x) / 1e6)
 
-    async def on_auth(m):
+    async def read_features():
+        async for polled in feats:
+            for m in polled.messages:
+                f = load(m.payload())
+                cache[(f["k"], f["f"])] = f["v"]
+            await asyncio.sleep(0)
+
+    async def read_auths():
+        async for polled in auths:
+            for m in polled.messages:
+                on_auth(m)
+            ready.set()
+            await asyncio.sleep(0)   # a queued batch is returned without suspending, so let the other reader run
+
+    def on_auth(m):
         x = load(m.payload())
         risky = any(cache.get((f"{kind}:{x[kind]}", f"{kind}_1m"), 0) > RULES[f"{kind}_1m"] for kind in ("card", "device", "ip"))
         if x.get("attack"):
             stats["attack_blocked" if risky else "attack_approved"] += 1
         stats["blocked"] += risky
-        await out.send_with_partitioning([SendMessage(msg(id=x["id"], ok=not risky))], Partitioning.messages_key(x["card"]))
-        lat.add((time.time_ns() - x["ns"]) / 1e6)
+        pending.setdefault(zlib.crc32(x["card"].encode()) % 16, []).append(SendMessage(msg(id=x["id"], ok=not risky)))
+        pending_ns.append(x["ns"])
 
     async def report():
         while True:
@@ -52,8 +76,7 @@ async def main(a):
                   f"{stats['attack_approved']}  blocked {stats['attack_blocked']}", flush=True)
 
     async with out:
-        await asyncio.gather(feats.consume_messages(on_feature, None),
-                             auths.consume_messages(on_auth, None), report())
+        await asyncio.gather(flush(), read_features(), read_auths(), report())
 
 
 if __name__ == "__main__":
