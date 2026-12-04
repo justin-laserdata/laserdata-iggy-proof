@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from collections import defaultdict
 from datetime import timedelta
 
@@ -36,26 +37,32 @@ async def main(a):
         seq[k] += 1
         return SendMessage(msg(k=k, seq=seq[k], level=level[k], price=price[k], **extra))
 
+    stock_q, status_q = defaultdict(list), defaultdict(list)   # sent from other tasks, so orders never wait on a send
+
     async def on_order(m):
         o = load(m.payload())
         k = o["k"]
         if level[k] > 0:
             level[k] -= 1
             stats["accepted"] += 1
-            await stock_p.send_with_partitioning([change(k)], Partitioning.messages_key(k))
-            await status_p.send_with_partitioning([SendMessage(msg(order=o["order"], status="confirmed"))], Partitioning.messages_key(o["order"]))
+            stock_q[zlib.crc32(k.encode()) % a.partitions].append(change(k))
+            status_q[zlib.crc32(o["order"].encode()) % 8].append(SendMessage(msg(order=o["order"], status="confirmed")))
         else:
             stats["rejected"] += 1      # shown as in stock, already gone
-            await status_p.send_with_partitioning([SendMessage(msg(order=o["order"], status="rejected_sold_out"))], Partitioning.messages_key(o["order"]))
+            status_q[zlib.crc32(o["order"].encode()) % 8].append(SendMessage(msg(order=o["order"], status="rejected_sold_out")))
 
     async def churn():
         t0, due = time.monotonic(), time.monotonic()
+        last, owed = 0.0, 0.0   # changes are due by elapsed time, so a slow tick catches up instead of lowering the rate
         async with stock_p, status_p:
             while True:
                 t = time.monotonic() - t0
                 sale = a.sale if a.sale_at and a.sale_at <= t < a.sale_at + a.sale_for else 1
+                owed += (t - last) * a.rate * sale
+                last = t
                 by_key = {}
-                for _ in range(max(1, int(a.rate * sale / 100))):
+                for _ in range(int(owed)):
+                    owed -= 1
                     k = random.choice(keys)
                     if random.random() < 0.7 and level[k] > 0:
                         level[k] -= 1                      # in-store pick or another channel's sale
@@ -64,10 +71,20 @@ async def main(a):
                     else:
                         price[k] = round(price[k] * random.choice([0.9, 1.05]), 2)
                     by_key.setdefault(k, []).append(change(k))
-                for k, ms in by_key.items():
-                    await stock_p.send_with_partitioning(ms, Partitioning.messages_key(k))
+                by_part = dict(stock_q)  # queued order changes are older, so they go first
+                stock_q.clear()
+                for k, ms in by_key.items():  # one send per partition per tick; a key always maps to one partition, so its order holds
+                    by_part.setdefault(zlib.crc32(k.encode()) % a.partitions, []).extend(ms)
+                await asyncio.gather(*(stock_p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
                 due += 0.01
                 await asyncio.sleep(max(0.0, due - time.monotonic()))
+
+    async def statuses():
+        while True:
+            await asyncio.sleep(0.005)
+            status = dict(status_q)
+            status_q.clear()
+            await asyncio.gather(*(status_p.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in status.items()))
 
     async def report():
         while True:
@@ -77,7 +94,7 @@ async def main(a):
             print(f"orders accepted {stats['accepted']:,}  rejected as sold out {stats['rejected']:,}  "
                   f"stale-availability rate {rate:.3f}%", flush=True)
 
-    await asyncio.gather(churn(), orders.consume_messages(on_order, None), report())
+    await asyncio.gather(churn(), statuses(), orders.consume_messages(on_order, None), report())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import time
 
 STREAM = "commerce"
 STOCK, ORDERS, STATUS = "stock", "orders", "order-status"
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 
 
 def msg(**d) -> bytes:
