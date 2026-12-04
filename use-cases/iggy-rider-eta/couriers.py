@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from apache_iggy import AutoLogin, DirectProducerConfig, Durability, IggyClient, Partitioning, QuicConfig, SendMessage
 
-from common import CITY, DEFAULT_URL, ORDERS, PINGS, QUIC_URL, STREAM, msg
+from common import CITY, DEFAULT_URL, ORDERS, PINGS, QUIC_URL, STREAM, msg, send
 
 
 async def main(a):
@@ -42,13 +42,13 @@ async def main(a):
             by_part = {}  # one send per partition per tick; a courier always maps to one partition, so its order holds
             for c, m in by_courier.items():
                 by_part.setdefault(zlib.crc32(c.encode()) % a.partitions, []).extend(m)
-            await asyncio.gather(*(pings.send_with_partitioning(m, Partitioning.partition_id(n)) for n, m in by_part.items()))
+            await asyncio.gather(*(send(client, pings, m, Partitioning.partition_id(n)) for n, m in by_part.items()))
             new_orders = []
             for _ in range(int(a.orders_per_s * 0.1 * surge)):
                 n_order += 1
                 new_orders.append(SendMessage(msg(order=f"o{n_order}", lat=random.uniform(lat0, lat1), lon=random.uniform(lon0, lon1))))
             if new_orders:
-                await orders.send(new_orders)
+                await send(client, orders, new_orders)
             await asyncio.sleep(max(0.0, 0.1 - (time.monotonic() - tick)))
 
 

@@ -14,7 +14,7 @@ from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
-from common import ASSIGNMENTS, DEFAULT_URL, ORDERS, PINGS, STREAM, Window, cell, iterate, km, load, msg
+from common import ASSIGNMENTS, DEFAULT_URL, ORDERS, PINGS, STREAM, Window, cell, iterate, km, load, msg, send
 
 
 async def main(a):
@@ -60,8 +60,8 @@ async def main(a):
         c = best[1]
         busy.add(c)
         stale.add((time.time_ns() - last[c][2]) / 1e6)
-        await out.send_with_partitioning([SendMessage(msg(order=o["order"], c=c, lat=o["lat"], lon=o["lon"], km=round(best[0], 2)))],
-                                         Partitioning.messages_key(o["order"]))
+        await send(client, out, [SendMessage(msg(order=o["order"], c=c, lat=o["lat"], lon=o["lon"], km=round(best[0], 2)))],
+                   Partitioning.messages_key(o["order"]))
         asyncio.get_running_loop().call_later(a.trip_s, busy.discard, c)
 
     async def report():

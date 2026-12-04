@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
 
-from common import ASSIGNMENTS, DEFAULT_URL, ETA, PINGS, STREAM, Window, iterate, km, load, msg
+from common import ASSIGNMENTS, DEFAULT_URL, ETA, PINGS, STREAM, Window, iterate, km, load, msg, send
 
 SPEED_KMH = 18.0
 ETA_PARTITIONS = 8
@@ -64,7 +64,7 @@ async def main(a):
             by_part = {}
             for order, m, _ in batch:
                 by_part.setdefault(zlib.crc32(order.encode()) % ETA_PARTITIONS, []).append(m)
-            await asyncio.gather(*(out.send_with_partitioning(ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
+            await asyncio.gather(*(send(client, out, ms, Partitioning.partition_id(n)) for n, ms in by_part.items()))
             now = time.time_ns()
             for _, _, ns in batch:
                 lat.add((now - ns) / 1e6)
