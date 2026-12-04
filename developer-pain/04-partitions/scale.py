@@ -8,7 +8,7 @@ Writes one CSV row per step. Steps default to 100, 1K, 5K, 10K, 25K and 50K part
 """
 import argparse, asyncio, csv, time, uuid
 
-from apache_iggy import IggyClient, Partitioning, SendMessage, TopicOptions
+from apache_iggy import IggyClient, Partitioning, PendingOperationError, SendMessage, TopicOptions
 
 
 def p99(xs):
@@ -24,23 +24,32 @@ async def stats(c):
 async def until_writable(pool, stream, new, timeout):
     """Send one message to each new partition until all accept it. 0.10.0 sets new partitions
     up in the background and refuses writes to them as transient until it has. A send whose
-    outcome the client could not learn is retried too; a duplicate probe message does no harm."""
+    outcome the client could not learn blocks later sends to its partition from that client, so
+    its operation is abandoned and the probe sent again; a duplicate probe message does no harm.
+    Prints how many partitions are still pending every 30 s."""
     pending = [(name, part) for name, n in new for part in range(n)]
     deadline = time.perf_counter() + timeout
+    last_report = time.perf_counter()
     while pending:
         async def probe(c, chunk):
             refused = []
             for name, part in chunk:
                 try:
                     await c.send_messages(stream, name, Partitioning.partition_id(part), [SendMessage(b"x" * 64)])
+                except PendingOperationError as e:
+                    await c.abandon_operation(e.operation_id)
+                    refused.append((name, part))
                 except Exception as e:
-                    if "transiently" not in str(e) and "unknown outcome" not in str(e):
+                    if "transiently" not in str(e):
                         raise
                     refused.append((name, part))
             return refused
         chunks = [pending[i::len(pool)] for i in range(len(pool))]
         results = await asyncio.gather(*(probe(c, chunk) for c, chunk in zip(pool, chunks)))
         pending = [p for r in results for p in r]
+        if pending and time.perf_counter() - last_report >= 30:
+            print(f"{len(pending)} partitions still pending", flush=True)
+            last_report = time.perf_counter()
         if pending:
             if time.perf_counter() > deadline:
                 raise TimeoutError(f"{len(pending)} partitions still refuse writes after {timeout} s")
