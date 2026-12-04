@@ -4,7 +4,7 @@ import time
 
 STREAM = "trading"
 ORDERS = "orders"   # the whole order lifecycle: new, accepted, rejected, filled, cancelled; keyed by account
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 
 
 def msg(**d) -> bytes:

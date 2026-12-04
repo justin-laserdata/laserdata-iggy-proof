@@ -109,7 +109,10 @@ To plug in your own order flow, point `kafka_bridge.py` at a copy of your order 
 Multiply the order rate fivefold for the first minute after the bell.
 
 ```
-python oms.py --rate 2000 --burst 5 --open-at 30
+python oms.py --rate 2000 --burst 5 --open-at 30 --share 0/4 &      # copy 0 creates the topic, so it starts first
+for i in 1 2 3; do python oms.py --rate 2000 --burst 5 --open-at 30 --share $i/4 & done
+python venue.py --share 0/2 & python venue.py --share 1/2 &
+python positions.py --share 0/2 & python positions.py --share 1/2
 ```
 
 **Pass:** order acknowledgement p99 stays under 5 ms through the burst.
@@ -129,8 +132,8 @@ python oms.py --rate 2000 --persisted
 Stop the positions service after a few minutes of trading and start it again.
 
 ```
-# Ctrl-C positions.py, then
-python positions.py
+# Ctrl-C positions.py, which prints a checkpoint line, then
+python positions.py --verify checkpoint.txt    # the checkpoint line, saved to a file
 ```
 
 **Pass:** it replays the full log, reports the rebuild time, and matches the positions it had before the crash.
