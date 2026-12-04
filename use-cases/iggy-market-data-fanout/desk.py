@@ -16,7 +16,7 @@ import signal
 import time
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions, ReadError
 
 from common import DEFAULT_URL, STREAM, TOPIC, Window, unpack
 
@@ -81,8 +81,12 @@ async def main(a):
         # iter_messages() hands over a message for a fraction of the CPU of a consume_messages() callback.
         async def read():
             while True:  # an iteration also ends when no message is waiting
-                async for m in consumer.iter_messages():
-                    await on_tick(m)
+                try:
+                    async for m in consumer.iter_messages():
+                        await on_tick(m)
+                except ReadError as err:  # such as during a leader change: the consumer retries by itself
+                    print(f"[{a.name}] read error, retrying: {err}", flush=True)
+                    await asyncio.sleep(0.1)
                 await asyncio.sleep(0.001)
 
         reader = asyncio.ensure_future(read())
