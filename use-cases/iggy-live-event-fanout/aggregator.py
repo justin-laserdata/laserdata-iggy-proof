@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, ReadError, SendMessage
 
-from common import DEFAULT_URL, EVENTS, REACTIONS, STREAM, Window, event
+from common import DEFAULT_URL, EVENTS, REACTIONS, STREAM, Window, event, send
 
 async def main(a):
     client = IggyClient.from_connection_string(a.url)
@@ -43,8 +43,7 @@ async def main(a):
                 snap = dict(counts)
                 counts.clear()
                 for match, c in snap.items():  # seq 0: counts are a live snapshot, never replayed on resume
-                    await out.send_with_partitioning(
-                        [SendMessage(event(match, 0, "reactions", counts=dict(c)))], Partitioning.messages_key(match))
+                    await send(client, out, [SendMessage(event(match, 0, "reactions", counts=dict(c)))], Partitioning.messages_key(match))
                 if lag.ready():
                     r = lag.flush()
                     print(f"{r['n']:>9,} reactions/s ingested  lag p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  p99.9 {r['p999']:6.1f}ms", flush=True)

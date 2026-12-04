@@ -11,7 +11,7 @@ import zlib
 
 from apache_iggy import BackgroundProducerConfig, IggyClient, Partitioning, SendMessage
 
-from common import DEFAULT_URL, REACTIONS, STREAM
+from common import DEFAULT_URL, REACTIONS, STREAM, send
 
 EMOJI = ["fire", "clap", "wow", "sad"]
 
@@ -32,7 +32,7 @@ async def main(a):
                 m = f"M{random.randrange(a.matches):03d}"
                 by_part.setdefault(zlib.crc32(m.encode()) % a.partitions, []).append(
                     SendMessage(f'{{"m":"{m}","r":"{random.choice(EMOJI)}","ns":{time.time_ns()}}}'))
-            await asyncio.gather(*(producer.send_with_partitioning(msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
+            await asyncio.gather(*(send(client, producer, msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 

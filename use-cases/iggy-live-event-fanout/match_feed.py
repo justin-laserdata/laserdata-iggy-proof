@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
 
-from common import DEFAULT_URL, EVENTS, STREAM, event
+from common import DEFAULT_URL, EVENTS, STREAM, event, send
 
 
 async def main(a):
@@ -44,7 +44,7 @@ async def main(a):
             by_part = {}  # one send per partition per tick; a match always maps to one partition, so its order holds
             for m, msgs in batch.items():
                 by_part.setdefault(zlib.crc32(m.encode()) % a.partitions, []).extend(msgs)
-            await asyncio.gather(*(producer.send_with_partitioning(msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
+            await asyncio.gather(*(send(client, producer, msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 
