@@ -7,9 +7,10 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 from datetime import timedelta
 
-from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, SendMessage
+from apache_iggy import DirectProducerConfig, Durability, IggyClient, Partitioning, PendingOperationError, SendMessage
 
 from common import EDGE_URL, READINGS, STREAM, msg
 
@@ -21,6 +22,7 @@ async def main(a):
                               mode=DirectProducerConfig(batch_length=500, linger_time=timedelta(0)))
     devices = [f"{a.site}-dev{i:03d}" for i in range(a.devices)]
     seq, due = {d: 0 for d in devices}, time.monotonic()
+    stats, shown = {"sent": 0, "unknown": 0, "errors": 0}, time.monotonic()
     async with p:
         while True:
             by_dev = {}
@@ -29,7 +31,27 @@ async def main(a):
                 seq[d] += 1
                 by_dev.setdefault(d, []).append(SendMessage(msg(site=a.site, dev=d, seq=seq[d], temp=round(random.gauss(4, 0.6), 2),
                                                                 vib=round(abs(random.gauss(0.2, 0.05)), 3))))
-            await asyncio.gather(*(p.send_with_partitioning(ms, Partitioning.messages_key(d)) for d, ms in by_dev.items()))
+            by_part = {}  # one send per partition per tick; a device always maps to one partition, so its order holds
+            for d, ms in by_dev.items():
+                by_part.setdefault(zlib.crc32(d.encode()) % a.partitions, []).extend(ms)
+            for n, ms in by_part.items():
+                while True:   # the gateway may be restarting: keep the readings and try again
+                    try:
+                        await p.send_with_partitioning(ms, Partitioning.partition_id(n))
+                        stats["sent"] += len(ms)
+                        break
+                    except PendingOperationError as e:   # outcome unknown: release the lane and resend; the cloud skips repeats
+                        stats["unknown"] += 1
+                        try:
+                            await client.abandon_operation(e.operation_id)
+                        except Exception:
+                            pass
+                    except Exception:
+                        stats["errors"] += 1
+                        await asyncio.sleep(0.5)
+            if time.monotonic() - shown >= 1:
+                shown = time.monotonic()
+                print(f"sent {stats['sent']:>9,}  unknown outcomes {stats['unknown']}  send errors {stats['errors']}", flush=True)
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 

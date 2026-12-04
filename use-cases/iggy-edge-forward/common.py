@@ -4,8 +4,8 @@ import time
 
 STREAM = "fleet"
 READINGS, COMMANDS = "readings", "commands"
-EDGE_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8091"    # Iggy on the gateway (vehicle, store, plant)
-CLOUD_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"   # Iggy in the cloud region
+EDGE_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8091?nodelay=true"    # Iggy on the gateway (vehicle, store, plant)
+CLOUD_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"   # Iggy in the cloud region
 
 
 def msg(**d) -> bytes:
