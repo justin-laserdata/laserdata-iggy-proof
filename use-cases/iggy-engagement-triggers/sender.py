@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from apache_iggy import AutoCommit, CommitPolicy, IggyClient, PollingStrategy, PollOptions
 
-from common import DEFAULT_URL, STREAM, TRIGGERS, Window, load
+from common import DEFAULT_URL, STREAM, TRIGGERS, Window, iterate, load
 
 
 async def main(a):
@@ -40,8 +40,7 @@ async def main(a):
             r = lat.flush()
             print(f"sent {r['n']:>5}/s  trigger-to-send p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  repeats suppressed {dup}", flush=True)
 
-    stop = asyncio.Event()
-    await asyncio.gather(triggers.consume_messages(on_trigger, stop), report())
+    await asyncio.gather(iterate(triggers, on_trigger), report())
 
 
 if __name__ == "__main__":

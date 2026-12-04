@@ -62,7 +62,8 @@ git clone https://github.com/laserdata/iggy-engagement-triggers
 cd iggy-engagement-triggers
 docker compose up -d                 # Apache Iggy 0.10.0 on :8090
 pip install -r requirements.txt      # apache-iggy 0.10.0
-python app_events.py --rate 10000 &
+python app_events.py --rate 10000 --shard 0 --shards 2 &
+python app_events.py --rate 10000 --shard 1 --shards 2 &
 python trigger_engine.py &
 python sender.py
 ```
@@ -116,7 +117,9 @@ To plug in your own app, point `kafka_bridge.py` at your event topic, or send fr
 Multiply events tenfold for two minutes, one minute in, as a send to millions does.
 
 ```
-python app_events.py --rate 10000 --blast 10 --blast-at 60 --blast-for 120
+for i in 0 1 2 3 4 5 6 7; do
+  python app_events.py --rate 10000 --blast 10 --blast-at 60 --blast-for 120 --shard $i --shards 8 &
+done
 ```
 
 **Pass:** in-session trigger p99 stays under one second through the blast, and cart reminders are never more than a second late at p99.
