@@ -64,9 +64,12 @@ docker compose up -d                       # Apache Iggy 0.10.0 on :8090
 pip install -r requirements.txt            # apache-iggy 0.10.0, websockets
 python match_feed.py --rate 2000 &          # 50 games, odds moves and scores
 python aggregator.py &                      # reactions → counts every 250 ms
+python aggregator.py &                      # a second copy in the same group takes half the partitions
 python gateway.py --id g1 --port 8765 &
 python gateway.py --id g2 --port 8766 &
-python viewers.py --gateways ws://localhost:8765,ws://localhost:8766
+python gateway.py --id g3 --port 8767 &
+python gateway.py --id g4 --port 8768 &
+python viewers.py --procs 4 --gateways ws://localhost:8765,ws://localhost:8766,ws://localhost:8767,ws://localhost:8768
 ```
 
   
@@ -124,7 +127,8 @@ At 60 seconds every game scores at once: a suspension, a score change and twenty
 
 ```
 python match_feed.py --rate 2000 --goal-at 60 &
-python reactions.py --rate 5000 --burst 20 --burst-at 60
+python reactions.py --rate 2500 --burst 20 --burst-at 60 &
+python reactions.py --rate 2500 --burst 20 --burst-at 60   # two producers: 5,000 a second, 100,000 in the burst
 ```
 
 **Pass:** the screens' p99 stays under 100 ms through the burst, gaps stay 0, and the aggregator's reaction lag stays under 250 ms.
@@ -145,7 +149,7 @@ python gateway.py --id g1 --port 8765
 Drop every screen at once, as a network blip during a final does, and let them all reconnect with jitter.
 
 ```
-python viewers.py --gateways ws://localhost:8765,ws://localhost:8766 --storm-at 30
+python viewers.py --procs 4 --gateways ws://localhost:8765,ws://localhost:8766,ws://localhost:8767,ws://localhost:8768 --storm-at 30
 ```
 
 **Pass:** all screens resume within a few seconds with 0 gaps, and the p99 for live updates recovers within 10 seconds.

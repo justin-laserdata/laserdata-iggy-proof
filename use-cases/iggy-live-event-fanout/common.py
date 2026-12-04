@@ -5,7 +5,7 @@ import time
 STREAM = "live"
 EVENTS = "events"          # scores, odds, suspensions, reaction counts: keyed by match
 REACTIONS = "reactions"    # raw viewer reactions: keyed by match
-DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090"
+DEFAULT_URL = "iggy+tcp://iggy:iggy@127.0.0.1:8090?nodelay=true"
 
 
 def event(match: str, seq: int, kind: str, **data) -> bytes:

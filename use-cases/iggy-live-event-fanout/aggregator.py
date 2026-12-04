@@ -10,7 +10,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, SendMessage
+from apache_iggy import AutoCommit, CommitPolicy, IggyClient, Partitioning, PollingStrategy, PollOptions, ReadError, SendMessage
 
 from common import DEFAULT_URL, EVENTS, REACTIONS, STREAM, Window, event
 
@@ -25,10 +25,16 @@ async def main(a):
                                                                     commit=CommitPolicy.Auto(AutoCommit(interval=timedelta(seconds=1)))))
     counts, lag = defaultdict(Counter), Window()
 
-    async def on_reaction(m):
-        r = json.loads(m.payload())
-        counts[r["m"]][r["r"]] += 1
-        lag.add((time.time_ns() - r["ns"]) / 1e6)
+    async def ingest():
+        while True:
+            try:
+                async for m in consumer.iter_messages():   # far cheaper per message than a consume_messages() callback
+                    r = json.loads(m.payload())
+                    counts[r["m"]][r["r"]] += 1
+                    lag.add((time.time_ns() - r["ns"]) / 1e6)
+            except ReadError as e:   # the consumer retries by itself; log it and read on
+                print(f"read error, retrying: {e}", flush=True)
+                await asyncio.sleep(0.1)
 
     async def flush():
         async with out:
@@ -43,7 +49,7 @@ async def main(a):
                     r = lag.flush()
                     print(f"{r['n']:>9,} reactions/s ingested  lag p50 {r['p50']:6.1f}ms  p99 {r['p99']:6.1f}ms  p99.9 {r['p999']:6.1f}ms", flush=True)
 
-    await asyncio.gather(consumer.consume_messages(on_reaction, None), flush())
+    await asyncio.gather(ingest(), flush())
 
 
 if __name__ == "__main__":

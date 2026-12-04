@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import random
 import time
+import zlib
 
 from apache_iggy import BackgroundProducerConfig, IggyClient, Partitioning, SendMessage
 
@@ -26,12 +27,12 @@ async def main(a):
             t = time.monotonic() - t0
             rate = a.rate * (a.burst if a.burst_at and a.burst_at <= t < a.burst_at + a.burst_for else 1)
             per_tick = max(1, int(rate / 100))
-            by_match = {}
+            by_part = {}  # one send per partition per tick, sent together; a match always maps to one partition
             for _ in range(per_tick):
                 m = f"M{random.randrange(a.matches):03d}"
-                by_match.setdefault(m, []).append(SendMessage(f'{{"m":"{m}","r":"{random.choice(EMOJI)}","ns":{time.time_ns()}}}'))
-            for m, msgs in by_match.items():
-                await producer.send_with_partitioning(msgs, Partitioning.messages_key(m))
+                by_part.setdefault(zlib.crc32(m.encode()) % a.partitions, []).append(
+                    SendMessage(f'{{"m":"{m}","r":"{random.choice(EMOJI)}","ns":{time.time_ns()}}}'))
+            await asyncio.gather(*(producer.send_with_partitioning(msgs, Partitioning.partition_id(p)) for p, msgs in by_part.items()))
             due += 0.01
             await asyncio.sleep(max(0.0, due - time.monotonic()))
 
